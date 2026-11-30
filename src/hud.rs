@@ -188,7 +188,7 @@ impl Hud {
         let sx0 = sw * 0.5 - (ssize * slots as f32 + (slots - 1) as f32 * 6.0) * 0.5;
         let sy = sh - 132.0;
         self.text(
-            &format!("法术序列   耗魔 {:.0}", s.cost()),
+            &format!("法术序列   耗魔 {:.0}", s.budget()),
             sx0,
             sy - 8.0,
             14.0,
@@ -203,6 +203,14 @@ impl Hud {
                     draw_rectangle_lines(x, sy, ssize, ssize, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
                 }
             }
+        }
+
+        // 程序在跑的时候，把执行到第几步、下一条还差多久摆出来
+        if let Some((done, total, wait)) = s.progress() {
+            let label = format!("程序 {}/{} · 下一条 {:.1}s", done, total, wait);
+            let w = self.tw(&label, 13.0);
+            let right = sx0 + ssize * slots as f32 + (slots - 1) as f32 * 6.0;
+            self.text(&label, right - w, sy - 8.0, 13.0, ACCENT);
         }
 
         if s.cooldown > 0.0 {
@@ -272,7 +280,8 @@ impl Hud {
         let px = sw - pw - 46.0;
         let py = 76.0;
         let rows = Rune::ALL.len();
-        let row_h = 34.0;
+        // 符文从 12 个涨到 16 个以后，行距收紧一点才能一屏放下
+        let row_h = if rows > 12 { 29.0 } else { 34.0 };
         let ph = 82.0 + rows as f32 * row_h + 64.0;
 
         draw_rectangle(px - 16.0, py - 46.0, pw + 32.0, ph, PANEL_BG);
@@ -304,11 +313,12 @@ impl Hud {
             self.text(r.glyph(), px + 6.0, y + 19.0, 17.0, r.color());
 
             self.text(r.name(), px + 36.0, y + 13.0, 15.0, TEXT);
-            let kind = if r.is_effect() { "效果" } else { "修饰" };
-            let kc = if r.is_effect() {
-                Color::new(0.95, 0.72, 0.42, 1.0)
+            let (kind, kc) = if r.is_effect() {
+                ("效果", Color::new(0.95, 0.72, 0.42, 1.0))
+            } else if r.is_control() {
+                ("控制", Color::new(0.50, 0.94, 0.88, 1.0))
             } else {
-                Color::new(0.72, 0.78, 1.0, 1.0)
+                ("修饰", Color::new(0.72, 0.78, 1.0, 1.0))
             };
             self.text(kind, px + 36.0, y + 26.0, 11.0, kc);
 
@@ -321,7 +331,7 @@ impl Hud {
 
         let fy = py + 30.0 + rows as f32 * row_h;
         self.text(
-            &format!("当前序列   耗魔 {:.0}   （上限 {}）", s.cost(), s.cap),
+            &format!("当前序列   预算 {:.0}   （上限 {}）", s.budget(), s.cap),
             px,
             fy,
             14.0,

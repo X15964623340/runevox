@@ -1,6 +1,6 @@
 [package]
 name = "runevox"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.75"
 description = "RuneVox — 以体素世界为底座、符文编程法术为核心的冒险游戏骨架"

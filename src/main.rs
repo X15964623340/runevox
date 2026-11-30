@@ -69,14 +69,32 @@ fn main() {
 }
 
 async fn load_cjk_font() -> Option<Font> {
-    let candidates = [
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/Deng.ttf",
-        "C:/Windows/Fonts/simkai.ttf",
-        "C:/Windows/Fonts/msyh.ttc",
+    // 先把各平台常见的中文字体列出来，找不到再问 fontconfig 要一个
+    let mut candidates: Vec<String> = vec![
+        "C:/Windows/Fonts/simhei.ttf".to_owned(),
+        "C:/Windows/Fonts/Deng.ttf".to_owned(),
+        "C:/Windows/Fonts/simkai.ttf".to_owned(),
+        "C:/Windows/Fonts/msyh.ttc".to_owned(),
+        "/System/Library/Fonts/PingFang.ttc".to_owned(),
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc".to_owned(),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".to_owned(),
+        "/usr/share/fonts/noto-cjk/NotoSansSC-Regular.otf".to_owned(),
+        "/usr/share/fonts/TTF/wqy-microhei.ttc".to_owned(),
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc".to_owned(),
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".to_owned(),
     ];
+    // 发行版把字体装在哪儿都不一定，问一下 fontconfig 最省事
+    if let Ok(out) = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}", "sans-serif:lang=zh-cn"])
+        .output()
+    {
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !path.is_empty() {
+            candidates.push(path);
+        }
+    }
     for path in candidates {
-        if let Ok(font) = load_ttf_font(path).await {
+        if let Ok(font) = load_ttf_font(&path).await {
             return Some(font);
         }
     }
@@ -320,7 +338,9 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                 if !ok {
                     if !spells.program.iter().any(|r| r.is_effect()) {
                         h.say("序列里还没有「效果」符文，按 Tab 添加");
-                    } else if player.mana < spells.cost() {
+                    } else if spells.run.is_some() {
+                        h.say("法术程序还在执行，等它跑完");
+                    } else if player.mana < spells.budget() {
                         h.say("魔力不足");
                     }
                 }
@@ -332,7 +352,7 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                     0 => {
                         let dir = player.forward();
                         let ok = spells.try_cast(&mut player, dir, &mut world, &mut enemies);
-                        if !ok && player.mana < spells.cost() {
+                        if !ok && player.mana < spells.budget() {
                             h.say("魔力不足");
                         }
                     }
@@ -375,6 +395,9 @@ async fn run(shot: Option<String>, gif: Option<String>) {
         player.update(&world, dt, &input);
         world.update(player.pos, 3, 2);
         spells.update(dt, &mut world, &mut player, &mut enemies);
+        if let Some(msg) = spells.note.take() {
+            h.say(msg);
+        }
         enemies.update(dt, &mut player, &world);
         player.mana = (player.mana + 9.5 * dt).min(player.max_mana);
 

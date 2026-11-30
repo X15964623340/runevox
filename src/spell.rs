@@ -21,10 +21,19 @@ pub enum Rune {
     Blast,
     Giant,
     Endure,
+    Delay,
+    Echo,
+    Guard,
+    Urgent,
 }
 
+/// 迟滞每条增加的等待秒数
+pub const DELAY_STEP: f32 = 0.8;
+/// 回响重复之间的间隔秒数
+pub const ECHO_GAP: f32 = 0.18;
+
 impl Rune {
-    pub const ALL: [Rune; 12] = [
+    pub const ALL: [Rune; 16] = [
         Rune::Ember,
         Rune::Frost,
         Rune::Stone,
@@ -37,6 +46,10 @@ impl Rune {
         Rune::Blast,
         Rune::Giant,
         Rune::Endure,
+        Rune::Delay,
+        Rune::Echo,
+        Rune::Guard,
+        Rune::Urgent,
     ];
 
     pub fn is_effect(self) -> bool {
@@ -44,6 +57,11 @@ impl Rune {
             self,
             Rune::Ember | Rune::Frost | Rune::Stone | Rune::Bore | Rune::Mend
         )
+    }
+
+    /// 控制类符文不改效果本身，只改它什么时候放、放几次、要不要放
+    pub fn is_control(self) -> bool {
+        matches!(self, Rune::Delay | Rune::Echo | Rune::Guard | Rune::Urgent)
     }
 
     pub fn glyph(self) -> &'static str {
@@ -60,6 +78,10 @@ impl Rune {
             Rune::Blast => "爆",
             Rune::Giant => "巨",
             Rune::Endure => "续",
+            Rune::Delay => "迟",
+            Rune::Echo => "环",
+            Rune::Guard => "若",
+            Rune::Urgent => "急",
         }
     }
 
@@ -77,6 +99,10 @@ impl Rune {
             Rune::Blast => "爆裂",
             Rune::Giant => "巨化",
             Rune::Endure => "延音",
+            Rune::Delay => "迟滞",
+            Rune::Echo => "回响",
+            Rune::Guard => "伺机",
+            Rune::Urgent => "危急",
         }
     }
 
@@ -94,6 +120,10 @@ impl Rune {
             Rune::Blast => "使下一发法术爆炸范围扩大",
             Rune::Giant => "使下一发法术弹体增大",
             Rune::Endure => "使下一发法术存在时间翻倍",
+            Rune::Delay => "下一发法术延后 0.8 秒发射，可叠加",
+            Rune::Echo => "下一发法术重复 3 次，间隔 0.18 秒",
+            Rune::Guard => "视野内有魔物才发射，否则跳过并退魔",
+            Rune::Urgent => "生命低于 40% 才生效，否则跳过并退魔",
         }
     }
 
@@ -104,6 +134,10 @@ impl Rune {
             Rune::Stone => 11.0,
             Rune::Bore => 7.0,
             Rune::Mend => 18.0,
+            Rune::Delay => 5.0,
+            Rune::Echo => 6.0,
+            Rune::Guard => 6.0,
+            Rune::Urgent => 5.0,
             _ => 4.0,
         }
     }
@@ -115,6 +149,9 @@ impl Rune {
             Rune::Stone => Color::new(0.66, 0.62, 0.52, 1.0),
             Rune::Bore => Color::new(1.0, 0.88, 0.42, 1.0),
             Rune::Mend => Color::new(0.48, 1.0, 0.62, 1.0),
+            Rune::Delay | Rune::Echo | Rune::Guard | Rune::Urgent => {
+                Color::new(0.50, 0.94, 0.88, 1.0)
+            }
             _ => Color::new(0.78, 0.70, 1.0, 1.0),
         }
     }
@@ -153,14 +190,38 @@ pub struct Cast {
     pub mods: Mods,
 }
 
-/// 把符文序列编译成施法指令序列，同时返回总魔力消耗
-pub fn compile(program: &[Rune]) -> (Vec<Cast>, f32) {
-    let mut casts = Vec::new();
+/// 程序里的一步：什么时刻、放什么、要不要先过条件
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    pub cast: Cast,
+    pub at: f32,
+    pub cost: f32,
+    pub guard: Option<Guard>,
+}
+
+/// 条件在"要放的那一刻"才算，所以法术会等、会跳过
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Guard {
+    /// 前方视野里有活着的魔物
+    FoeInSight,
+    /// 生命低于四成
+    NearDeath,
+}
+
+/// 把符文序列编译成带时间轴的程序，同时返回总魔力消耗。
+///
+/// 修饰只作用于紧随其后的效果；控制符文改写那条效果的时刻、次数和前提：
+/// 迟滞把时刻往后推，回响把一条展开成三条，伺机/危急挂一个运行时条件。
+pub fn compile(program: &[Rune]) -> (Vec<Step>, f32) {
+    let mut steps = Vec::new();
     let mut mods = Mods::default();
+    let mut delay = 0.0f32;
+    let mut repeat = 1u32;
+    let mut guard: Option<Guard> = None;
     let mut cost = 0.0;
+    let mut clock = 0.0f32;
 
     for r in program {
-        cost += r.mana();
         match r {
             Rune::Split => mods.split += 1,
             Rune::Seek => mods.seek = true,
@@ -169,13 +230,33 @@ pub fn compile(program: &[Rune]) -> (Vec<Cast>, f32) {
             Rune::Blast => mods.blast += 1.7,
             Rune::Giant => mods.size *= 1.75,
             Rune::Endure => mods.life *= 2.0,
+            Rune::Delay => delay += DELAY_STEP,
+            Rune::Echo => repeat += 2,
+            Rune::Guard => guard = Some(Guard::FoeInSight),
+            Rune::Urgent => guard = Some(Guard::NearDeath),
             _ => {
-                casts.push(Cast { rune: *r, mods });
+                // 效果：按当前时间轴排位置，回响在这里展开成多条
+                for k in 0..repeat {
+                    steps.push(Step {
+                        cast: Cast { rune: *r, mods },
+                        at: clock + delay + k as f32 * ECHO_GAP,
+                        cost: r.mana(),
+                        guard,
+                    });
+                }
+                cost += r.mana() * repeat as f32;
+                clock += delay + (repeat - 1) as f32 * ECHO_GAP;
                 mods = Mods::default();
+                delay = 0.0;
+                repeat = 1;
+                guard = None;
             }
         }
+        if !r.is_effect() {
+            cost += r.mana();
+        }
     }
-    (casts, cost)
+    (steps, cost)
 }
 
 // ---------------------------------------------------------------- 弹体与特效
@@ -216,6 +297,14 @@ pub struct Boom {
     pub color: Color,
 }
 
+/// 正在执行中的一条程序：时间轴走到哪、朝哪儿放
+pub struct Run {
+    pub steps: Vec<Step>,
+    pub cursor: usize,
+    pub clock: f32,
+    pub aim: Vec3,
+}
+
 pub struct SpellSystem {
     pub program: Vec<Rune>,
     pub projectiles: Vec<Projectile>,
@@ -223,6 +312,9 @@ pub struct SpellSystem {
     pub booms: Vec<Boom>,
     pub cooldown: f32,
     pub cap: usize,
+    pub run: Option<Run>,
+    /// 运行时需要告诉玩家的事（条件跳过、魔力不够），由主循环转成提示
+    pub note: Option<String>,
 }
 
 impl SpellSystem {
@@ -234,11 +326,25 @@ impl SpellSystem {
             booms: Vec::new(),
             cooldown: 0.0,
             cap: 8,
+            run: None,
+            note: None,
         }
     }
 
-    pub fn cost(&self) -> f32 {
-        self.program.iter().map(|r| r.mana()).sum()
+    /// 真实预算：回响展开后每条都要付魔力，面板上显示这个数
+    pub fn budget(&self) -> f32 {
+        compile(&self.program).1
+    }
+
+    /// 程序执行进度：(已完成步数, 总步数, 下一条还要等几秒)
+    pub fn progress(&self) -> Option<(usize, usize, f32)> {
+        let run = self.run.as_ref()?;
+        let wait = run
+            .steps
+            .get(run.cursor)
+            .map(|s| (s.at - run.clock).max(0.0))
+            .unwrap_or(0.0);
+        Some((run.cursor, run.steps.len(), wait))
     }
 
     pub fn push_rune(&mut self, r: Rune) -> bool {
@@ -260,55 +366,97 @@ impl SpellSystem {
         world: &mut World,
         enemies: &mut Enemies,
     ) -> bool {
-        if self.cooldown > 0.0 {
+        if self.cooldown > 0.0 || self.run.is_some() {
             return false;
         }
-        let (casts, cost) = compile(&self.program);
-        if casts.is_empty() {
-            return false;
-        }
-        if player.mana < cost {
+        let (steps, cost) = compile(&self.program);
+        if steps.is_empty() || player.mana < cost {
             return false;
         }
         player.mana -= cost;
-        self.cooldown = 0.18 + casts.len() as f32 * 0.06;
-
-        let eye = player.eye();
-        for c in casts.iter() {
-            match c.rune {
-                Rune::Mend => {
-                    player.hp = (player.hp + 20.0).min(player.max_hp);
-                    self.booms.push(Boom {
-                        pos: eye + dir * 1.2,
-                        t: 0.0,
-                        dur: 0.5,
-                        r: 2.2,
-                        color: Rune::Mend.color(),
-                    });
-                }
-                Rune::Bore => {
-                    self.beams.push(Beam {
-                        a: eye,
-                        b: eye + dir * 8.0,
-                        t: 0.0,
-                        color: Rune::Bore.color(),
-                    });
-                    let hit = world.raycast(eye, dir, 8.0);
-                    let center = match hit {
-                        Some(h) => vec3(
-                            h.block.0 as f32 + 0.5,
-                            h.block.1 as f32 + 0.5,
-                            h.block.2 as f32 + 0.5,
-                        ),
-                        None => eye + dir * 8.0,
-                    };
-                    carve(world, center, 1.25);
-                    enemies.damage_at(center, 2.2, 12.0);
-                }
-                _ => self.spawn_projectiles(&c, eye + dir * 0.8, dir),
-            }
-        }
+        self.cooldown = 0.18 + steps.len() as f32 * 0.06;
+        self.run = Some(Run {
+            steps,
+            cursor: 0,
+            clock: 0.0,
+            aim: dir,
+        });
+        // 没有被迟滞推迟的步骤，在同一帧内就该落地
+        self.pump(0.0, player, world, enemies);
         true
+    }
+
+    /// 沿着时间轴把到点的步骤依次执行；条件不成立就跳过并退还这一条的魔力
+    fn pump(&mut self, dt: f32, player: &mut Player, world: &mut World, enemies: &mut Enemies) {
+        let Some(mut run) = self.run.take() else {
+            return;
+        };
+        run.clock += dt;
+        while run.cursor < run.steps.len() {
+            let step = run.steps[run.cursor];
+            if step.at > run.clock {
+                break;
+            }
+            if let Some(g) = step.guard {
+                if !guard_holds(g, player.eye(), run.aim, player, enemies) {
+                    player.mana = (player.mana + step.cost).min(player.max_mana);
+                    self.note = Some(match g {
+                        Guard::FoeInSight => "伺机：视野里没有魔物，跳过一条".to_owned(),
+                        Guard::NearDeath => "危急：伤势还不够重，跳过一条".to_owned(),
+                    });
+                    run.cursor += 1;
+                    continue;
+                }
+            }
+            self.fire(step.cast, run.aim, player, world, enemies);
+            run.cursor += 1;
+        }
+        if run.cursor < run.steps.len() {
+            self.run = Some(run);
+        }
+    }
+
+    fn fire(
+        &mut self,
+        c: Cast,
+        dir: Vec3,
+        player: &mut Player,
+        world: &mut World,
+        enemies: &mut Enemies,
+    ) {
+        let eye = player.eye();
+        match c.rune {
+            Rune::Mend => {
+                player.hp = (player.hp + 20.0).min(player.max_hp);
+                self.booms.push(Boom {
+                    pos: eye + dir * 1.2,
+                    t: 0.0,
+                    dur: 0.5,
+                    r: 2.2,
+                    color: Rune::Mend.color(),
+                });
+            }
+            Rune::Bore => {
+                self.beams.push(Beam {
+                    a: eye,
+                    b: eye + dir * 8.0,
+                    t: 0.0,
+                    color: Rune::Bore.color(),
+                });
+                let hit = world.raycast(eye, dir, 8.0);
+                let center = match hit {
+                    Some(h) => vec3(
+                        h.block.0 as f32 + 0.5,
+                        h.block.1 as f32 + 0.5,
+                        h.block.2 as f32 + 0.5,
+                    ),
+                    None => eye + dir * 8.0,
+                };
+                carve(world, center, 1.25);
+                enemies.damage_at(center, 2.2, 12.0);
+            }
+            _ => self.spawn_projectiles(&c, eye + dir * 0.8, dir),
+        }
     }
 
     fn spawn_projectiles(&mut self, c: &Cast, origin: Vec3, dir: Vec3) {
@@ -360,6 +508,7 @@ impl SpellSystem {
         enemies: &mut Enemies,
     ) {
         self.cooldown = (self.cooldown - dt).max(0.0);
+        self.pump(dt, player, world, enemies);
 
         let mut i = 0;
         while i < self.projectiles.len() {
@@ -528,6 +677,24 @@ impl SpellSystem {
 impl Default for SpellSystem {
     fn default() -> SpellSystem {
         SpellSystem::new()
+    }
+}
+
+// ---------------------------------------------------------------- 条件
+
+/// 控制符文的条件，在执行那一刻用当时的场面判断：
+/// 伺机看前方 14 米、约 63° 的扇区里有没有魔物；危急看自己的血够不够少。
+fn guard_holds(g: Guard, eye: Vec3, aim: Vec3, player: &Player, enemies: &Enemies) -> bool {
+    match g {
+        Guard::FoeInSight => {
+            let f = aim.normalize_or_zero();
+            enemies.list.iter().any(|e| {
+                let to = e.pos - eye;
+                let d = to.length();
+                d > 0.4 && d < 14.0 && to.normalize_or_zero().dot(f) > 0.45
+            })
+        }
+        Guard::NearDeath => player.hp < player.max_hp * 0.4,
     }
 }
 

@@ -268,7 +268,7 @@ checksum = "5a651516ddc9168ebd67b24afd085a718be02f8858fe406591b013d101ce2f40"
 
 [[package]]
 name = "runevox"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gif",
  "macroquad",
