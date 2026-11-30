@@ -6,6 +6,7 @@
 
 [![MIT License](https://img.shields.io/badge/license-MIT-3da639.svg?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-dea584.svg?style=flat-square)](https://www.rust-lang.org)
+[![CI](https://github.com/X15964623340/runevox/actions/workflows/ci.yml/badge.svg)](https://github.com/X15964623340/runevox/actions/workflows/ci.yml)
 [![macroquad](https://img.shields.io/badge/macroquad-0.4-8e7cc3.svg?style=flat-square)](https://github.com/not-fl3/macroquad)
 [![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-666.svg?style=flat-square)](#构建)
 [![lines](https://img.shields.io/badge/src-3.2k%20lines-444.svg?style=flat-square)](#代码结构)
@@ -59,7 +60,7 @@ cargo run
 
 需要 Rust 1.75+。首次编译会拉 macroquad 及其依赖，一分钟左右。
 
-Windows 上双击 `run.bat` 也行。Linux 需要 `libx11-dev libxi-dev libgl1-mesa-dev`。
+Windows 上双击 `run.bat` 也行。CI 会在 Linux、Windows、macOS 上各编译一遍并跑 34 项自检，打 `v*` 标签还会自动出三平台 release 包。Linux 需要 `libx11-dev libxi-dev libgl1-mesa-dev`。
 
 ### 几个命令行开关
 

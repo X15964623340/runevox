@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 三平台二进制 (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Linux 图形依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxi-dev libgl1-mesa-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 编译 release 二进制
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: 打包（Linux / macOS）
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/runevox" dist/runevox
+          cp README.md LICENSE dist/
+          tar -czf "runevox-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" -C dist .
+
+      - name: 打包（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/runevox.exe" "dist/runevox.exe"
+          Copy-Item README.md, LICENSE dist/
+          Compress-Archive -Path "dist/*" -DestinationPath "runevox-$env:GITHUB_REF_NAME-${{ matrix.target }}.zip"
+
+      - name: 挂到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: runevox-*
+          generate_release_notes: true
