@@ -1,0 +1,20 @@
+# 复制为 .cargo/config.toml 后按需修改（该文件已被 .gitignore 忽略）
+#
+# 用法一：项目放在含中文/空格的路径下，或使用 x86_64-pc-windows-gnu 工具链时，
+# 把编译产物挪到纯 ASCII 目录，避免 mingw 的 ld 读路径出错。
+#
+# [build]
+# target-dir = "C:/cargo-build/runevox"
+#
+# 用法二：需要走本地 HTTP 代理拉依赖时。
+#
+# [http]
+# proxy = "http://127.0.0.1:7890"
+#
+# 用法三：x86_64-pc-windows-gnu 工具链按下述报错时
+#   ld: cannot find -limm32
+# 说明 rustup 自带的 mingw 缺 imm32 导入库。从 winapi-x86_64-pc-windows-gnu
+# 的 lib 目录里把 libwinapi_imm32.a 复制成 libimm32.a，再指向该目录：
+#
+# [target.x86_64-pc-windows-gnu]
+# rustflags = ["-L", "C:/cargo-build/syslibs"]

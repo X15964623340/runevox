@@ -1,0 +1,12 @@
+# Rust 构建产物
+/target
+*.pdb
+
+# 本机的 cargo 配置（含本地路径、代理），每台机器不同
+/.cargo/config.toml
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
