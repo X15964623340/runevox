@@ -63,17 +63,33 @@ impl Hud {
         measure_text(s, self.font.as_ref(), size as u16, 1.0).width
     }
 
+    /// 带投影的文字：天空、树叶这类亮背景上也能读清，又不用压一块底板
+    fn text_sh(&self, s: &str, x: f32, y: f32, size: f32, color: Color) {
+        self.text(s, x + 1.5, y + 1.5, size, Color::new(0.0, 0.0, 0.0, 0.6));
+        self.text(s, x, y, size, color);
+    }
+
     fn bar(&self, x: f32, y: f32, w: f32, h: f32, ratio: f32, fill: Color, label: &str) {
         draw_rectangle(x, y, w, h, Color::new(0.03, 0.04, 0.07, 0.85));
         let r = ratio.clamp(0.0, 1.0);
         draw_rectangle(x + 1.0, y + 1.0, (w - 2.0) * r, h - 2.0, fill);
         draw_rectangle_lines(x, y, w, h, 1.5, Color::new(1.0, 1.0, 1.0, 0.22));
-        self.text(label, x + 8.0, y + h - 4.0, 13.0, Color::new(1.0, 1.0, 1.0, 0.92));
+        self.text(
+            label,
+            x + 8.0,
+            y + h - 4.0,
+            13.0,
+            Color::new(1.0, 1.0, 1.0, 0.92),
+        );
     }
 
     fn slot(&self, x: f32, y: f32, size: f32, glyph: &str, color: Color, active: bool) {
         draw_rectangle(x, y, size, size, PANEL_BG);
-        let line = if active { color } else { Color::new(1.0, 1.0, 1.0, 0.16) };
+        let line = if active {
+            color
+        } else {
+            Color::new(1.0, 1.0, 1.0, 0.16)
+        };
         let thick = if active { 2.5 } else { 1.5 };
         draw_rectangle_lines(x, y, size, size, thick, line);
         let gw = self.tw(glyph, 26.0);
@@ -103,15 +119,19 @@ impl Hud {
             (p.pos.x / 16.0).floor() as i32,
             (p.pos.z / 16.0).floor() as i32
         );
-        self.text(&info, 24.0, 34.0, 17.0, TEXT_DIM);
-
         let sub = format!(
             "魔物 {}  击杀 {}  ·  {}",
             en.len(),
             en.kills,
-            if p.fly { "飞行模式" } else { "步行模式" }
+            if p.fly {
+                "飞行模式"
+            } else {
+                "步行模式"
+            }
         );
-        self.text(&sub, 24.0, 58.0, 15.0, TEXT_DIM);
+        // 天空和树叶偏亮，文字要有投影才读得清
+        self.text_sh(&info, 24.0, 34.0, 17.0, TEXT_DIM);
+        self.text_sh(&sub, 24.0, 58.0, 15.0, TEXT_DIM);
 
         let bw = 240.0;
         let by = sh - 96.0;
@@ -147,7 +167,11 @@ impl Hud {
                 tsize,
                 tsize,
                 if self.tool == i { 2.5 } else { 1.2 },
-                if self.tool == i { ACCENT } else { Color::new(1.0, 1.0, 1.0, 0.16) },
+                if self.tool == i {
+                    ACCENT
+                } else {
+                    Color::new(1.0, 1.0, 1.0, 0.16)
+                },
             );
             self.text(name, x + 6.0, y + 22.0, 15.0, TEXT);
             self.text(
@@ -176,14 +200,7 @@ impl Hud {
                 Some(r) => self.slot(x, sy, ssize, r.glyph(), r.color(), true),
                 None => {
                     draw_rectangle(x, sy, ssize, ssize, Color::new(0.03, 0.04, 0.06, 0.55));
-                    draw_rectangle_lines(
-                        x,
-                        sy,
-                        ssize,
-                        ssize,
-                        1.0,
-                        Color::new(1.0, 1.0, 1.0, 0.10),
-                    );
+                    draw_rectangle_lines(x, sy, ssize, ssize, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
                 }
             }
         }
@@ -206,7 +223,13 @@ impl Hud {
             let hint = "WASD 移动 · 空格 跳跃 · 左键 使用工具 · 右键 施法 · Tab 符文编程 · F 飞行";
             let w = self.tw(hint, 16.0);
             let a = (1.0 - (self.hint_t - 16.0) / 6.0).clamp(0.0, 1.0);
-            self.text(hint, sw * 0.5 - w * 0.5, 92.0, 16.0, Color::new(0.85, 0.90, 1.0, a));
+            self.text_sh(
+                hint,
+                sw * 0.5 - w * 0.5,
+                92.0,
+                16.0,
+                Color::new(0.88, 0.92, 1.0, a),
+            );
         }
 
         if self.toast_t > 0.0 {

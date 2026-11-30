@@ -1,6 +1,6 @@
 //! 玩家：第一人称相机、AABB 体素碰撞、飞行/行走。
-use macroquad::prelude::*;
 use crate::world::{World, CH};
+use macroquad::prelude::*;
 
 pub const HALF_W: f32 = 0.3;
 pub const HEIGHT: f32 = 1.8;
@@ -122,7 +122,11 @@ impl Player {
         self.hurt_flash = (self.hurt_flash - dt).max(0.0);
 
         let base_speed = if self.fly { 16.0 } else { 5.4 };
-        let speed = if input.sprint { base_speed * 1.75 } else { base_speed };
+        let speed = if input.sprint {
+            base_speed * 1.75
+        } else {
+            base_speed
+        };
 
         let mut wish = Vec3::ZERO;
         let f = self.flat_forward();

@@ -3,6 +3,7 @@
 //! 运行：cargo run
 //! 自检：cargo run -- --selftest
 //! 截图：cargo run -- --shot preview.png
+//! 录动图：cargo run -- --gif demo.gif
 mod entities;
 mod hud;
 mod player;
@@ -19,11 +20,11 @@ use player::{MoveInput, Player, HALF_W, HEIGHT};
 use spell::{Rune, SpellSystem};
 use world::{Block, World, CS};
 
-fn window_conf() -> macroquad::conf::Conf {
+fn window_conf(width: i32, height: i32) -> macroquad::conf::Conf {
     let base = Conf {
         window_title: "RuneVox · 符文体素".to_owned(),
-        window_width: 1280,
-        window_height: 720,
+        window_width: width,
+        window_height: height,
         high_dpi: true,
         sample_count: 4,
         ..Default::default()
@@ -41,12 +42,30 @@ fn main() {
         selftest::run();
         return;
     }
+    let arg_value = |name: &str, default: &str| -> String {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| default.to_owned())
+    };
     let shot = args
         .iter()
-        .position(|a| a == "--shot")
-        .map(|i| args.get(i + 1).cloned().unwrap_or_else(|| "shot.png".to_owned()));
+        .any(|a| a == "--shot")
+        .then(|| arg_value("--shot", "shot.png"));
+    let gif = args
+        .iter()
+        .any(|a| a == "--gif")
+        .then(|| arg_value("--gif", "demo.gif"));
 
-    macroquad::Window::from_config(window_conf(), run(shot));
+    // 录动图时用 960×540：一是不用缩放掉画质，二是体积小得多
+    let (w, h) = if gif.is_some() {
+        (960, 540)
+    } else {
+        (1280, 720)
+    };
+
+    macroquad::Window::from_config(window_conf(w, h), run(shot, gif));
 }
 
 async fn load_cjk_font() -> Option<Font> {
@@ -99,6 +118,41 @@ fn warp_cursor_center() {
 #[cfg(not(windows))]
 fn warp_cursor_center() {}
 
+/// macroquad 的屏幕数据是自下而上的 RGBA8，动图编码要自上而下，
+/// 顺便做一次盒式降采样：既缩小体积，也把纹理高频噪声抹平，LZW 压得更狠
+fn downscale_rgba(img: &Image, target_w: usize) -> (u16, u16, Vec<u8>) {
+    let sw = img.width as usize;
+    let sh = img.height as usize;
+    let tw = target_w.min(sw) & !1; // 偶数，NeuQuant 按 2×2 处理
+    let th = (tw * sh / sw) & !1;
+    let mut out = vec![0u8; tw * th * 4];
+    for ty in 0..th {
+        let y0 = ty * sh / th;
+        let y1 = ((ty + 1) * sh / th).max(y0 + 1);
+        for tx in 0..tw {
+            let x0 = tx * sw / tw;
+            let x1 = ((tx + 1) * sw / tw).max(x0 + 1);
+            let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+            for sy in y0..y1 {
+                let row = (sh - 1 - sy) * sw; // 翻转成自上而下
+                for sx in x0..x1 {
+                    let si = (row + sx) * 4;
+                    r += img.bytes[si] as u32;
+                    g += img.bytes[si + 1] as u32;
+                    b += img.bytes[si + 2] as u32;
+                    n += 1;
+                }
+            }
+            let di = (ty * tw + tx) * 4;
+            out[di] = (r / n) as u8;
+            out[di + 1] = (g / n) as u8;
+            out[di + 2] = (b / n) as u8;
+            out[di + 3] = 255;
+        }
+    }
+    (tw as u16, th as u16, out)
+}
+
 fn player_blocks_cell(p: &Player, x: i32, y: i32, z: i32) -> bool {
     let min_x = p.pos.x - HALF_W;
     let max_x = p.pos.x + HALF_W;
@@ -114,7 +168,7 @@ fn player_blocks_cell(p: &Player, x: i32, y: i32, z: i32) -> bool {
         && (z as f32) < max_z
 }
 
-async fn run(shot: Option<String>) {
+async fn run(shot: Option<String>, gif: Option<String>) {
     let font = load_cjk_font().await;
 
     let mut world = World::new(20_261_130);
@@ -149,13 +203,16 @@ async fn run(shot: Option<String>) {
     player.pitch = -0.18;
     let cast_demo = std::env::args().any(|a| a == "--cast");
     if shot.is_some() {
-        player.pitch = -0.34;
+        player.pitch = -0.24;
     }
 
     let mut spells = SpellSystem::new();
     let mut enemies = Enemies::new();
     let mut h = Hud::new(font);
-    h.say("欢迎来到 RuneVox —— 按 Tab 编写你的法术序列");
+    // 出图时不要开场提示，画面干净
+    if gif.is_none() && shot.is_none() {
+        h.say("欢迎来到 RuneVox —— 按 Tab 编写你的法术序列");
+    }
     if std::env::args().any(|a| a == "--editor") {
         h.editing = true;
     }
@@ -165,6 +222,11 @@ async fn run(shot: Option<String>) {
     let mut action_cd = 0.0f32;
     let mut frames: u32 = 0;
     let mut fps_smooth = 60.0f32;
+
+    // 动图录制：跳过最初几帧（区块还在生成），共 40 帧 @20fps = 2 秒
+    let mut encoder: Option<gif::Encoder<std::fs::File>> = None;
+    const GIF_START: u32 = 6;
+    const GIF_END: u32 = 46;
 
     show_mouse(false);
 
@@ -302,17 +364,31 @@ async fn run(shot: Option<String>) {
         }
 
         // ---------------------------------------------------------- 更新
+        // 录制模式下用脚本代替键鼠：轻轻扫视 + 走两步，画面才不呆
+        if gif.is_some() {
+            let t = frames as f32;
+            player.yaw = 0.90 + (t * 0.055).sin() * 0.06;
+            player.pitch = -0.26 + (t * 0.040).sin() * 0.015;
+            input.forward = frames > 18 && frames < 34;
+        }
+
         player.update(&world, dt, &input);
         world.update(player.pos, 3, 2);
         spells.update(dt, &mut world, &mut player, &mut enemies);
         enemies.update(dt, &mut player, &world);
         player.mana = (player.mana + 9.5 * dt).min(player.max_mana);
 
-        // 新进入的区块：魔晶附近刷出魔物
+        // 新进入的区块：魔晶附近刷出魔物（出图模式只留脚本指定的那只，画面才稳定）
         let pcx = (player.pos.x / CS as f32).floor() as i32;
         let pcz = (player.pos.z / CS as f32).floor() as i32;
         let mut spawns: Vec<Vec3> = Vec::new();
         for (key, chunk) in world.chunks.iter() {
+            if shot.is_some() {
+                break;
+            }
+            if enemies.len() + spawns.len() >= 10 {
+                break;
+            }
             if visited.contains(key) {
                 continue;
             }
@@ -371,18 +447,49 @@ async fn run(shot: Option<String>) {
         // 截图模式：可选用 --cast 演示一次施法
         if shot.is_some() && cast_demo && frames == 16 {
             let side = player.right();
-            enemies.spawn(
-                player.eye() + player.forward() * 15.0 - side * 4.5 - vec3(0.0, 0.6, 0.0),
-            );
-            let aim = (player.forward() - side * 0.05).normalize_or_zero();
+            let target = player.eye() + player.forward() * 14.0 + side * 2.2 - vec3(0.0, 0.5, 0.0);
+            enemies.spawn(target);
+            let aim = (target - player.eye()).normalize_or_zero();
             spells.try_cast(&mut player, aim, &mut world, &mut enemies);
         }
 
-        if shot.is_some() && frames == 23 {
+        if shot.is_some() && frames == 26 {
             let img = get_screen_data();
             img.export_png(shot.as_ref().unwrap());
             println!("已保存截图 {}", shot.as_ref().unwrap());
             std::process::exit(0);
+        }
+
+        // 动图录制：第 14 帧刷一只魔物，第 16 帧开打，第 68 帧收尾
+        if let Some(path) = &gif {
+            if frames == 11 {
+                let side = player.right();
+                enemies.spawn(
+                    player.eye() + player.forward() * 17.0 - side * 4.0 - vec3(0.0, 0.6, 0.0),
+                );
+            }
+            if frames == 13 {
+                let aim = (player.forward() - player.right() * 0.04).normalize_or_zero();
+                spells.try_cast(&mut player, aim, &mut world, &mut enemies);
+            }
+            if frames >= GIF_START && frames < GIF_END {
+                let img = get_screen_data();
+                let (iw, ih, mut rgba) = downscale_rgba(&img, 576);
+                if encoder.is_none() {
+                    let file = std::fs::File::create(path).expect("无法创建动图文件");
+                    encoder = Some(gif::Encoder::new(file, iw, ih, &[]).expect("无法写入动图"));
+                }
+                let mut frame = gif::Frame::from_rgba_speed(iw, ih, &mut rgba, 10);
+                frame.delay = 5; // 单位 1/100 秒 → 20fps
+                if let Some(enc) = encoder.as_mut() {
+                    let _ = enc.write_frame(&frame);
+                }
+            }
+            if frames >= GIF_END {
+                drop(encoder.take());
+                println!("已保存动图 {}（{} 帧）", path, GIF_END - GIF_START);
+                std::process::exit(0);
+            }
         }
 
         next_frame().await;

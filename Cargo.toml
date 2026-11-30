@@ -2,13 +2,27 @@
 name = "runevox"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.75"
 description = "RuneVox — 以体素世界为底座、符文编程法术为核心的冒险游戏骨架"
+license = "MIT"
+repository = "https://github.com/X15964623340/runevox"
+readme = "README.md"
+keywords = ["voxel", "game", "macroquad", "procedural-generation"]
+categories = ["games"]
 
 [dependencies]
 macroquad = "0.4"
+# 仅用于 --gif 录制模式的动图编码
+gif = "0.13"
 
 [profile.dev]
 opt-level = 2
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# 想发布时体积更小、跑得更快
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

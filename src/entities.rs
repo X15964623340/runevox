@@ -160,12 +160,7 @@ impl Enemies {
                 Color::new(0.62, 0.30, 0.86, 1.0)
             };
             draw_sphere(e.pos, s, None, base);
-            draw_sphere_wires(
-                e.pos,
-                s * 1.35,
-                None,
-                Color::new(0.90, 0.70, 1.0, 0.35),
-            );
+            draw_sphere_wires(e.pos, s * 1.35, None, Color::new(0.90, 0.70, 1.0, 0.35));
             // 血条（迷你）
             let ratio = (e.hp / e.max_hp).clamp(0.0, 1.0);
             let w = 0.9;

@@ -414,7 +414,15 @@ impl SpellSystem {
             if p.pierce > 0 {
                 p.pierce -= 1;
             } else {
-                self.explode(p.pos, p.blast_radius(), p.dmg, world, player, enemies, p.color);
+                self.explode(
+                    p.pos,
+                    p.blast_radius(),
+                    p.dmg,
+                    world,
+                    player,
+                    enemies,
+                    p.color,
+                );
                 return false;
             }
         }
@@ -424,14 +432,30 @@ impl SpellSystem {
         let by = next.y.floor() as i32;
         let bz = next.z.floor() as i32;
         if world.block_at(bx, by, bz).solid() {
-            self.explode(next, p.blast_radius(), p.dmg, world, player, enemies, p.color);
+            self.explode(
+                next,
+                p.blast_radius(),
+                p.dmg,
+                world,
+                player,
+                enemies,
+                p.color,
+            );
             return false;
         }
 
         p.pos = next;
 
         if p.age >= p.life {
-            self.explode(p.pos, p.blast_radius() * 0.8, p.dmg * 0.7, world, player, enemies, p.color);
+            self.explode(
+                p.pos,
+                p.blast_radius() * 0.8,
+                p.dmg * 0.7,
+                world,
+                player,
+                enemies,
+                p.color,
+            );
             return false;
         }
         true
@@ -479,11 +503,24 @@ impl SpellSystem {
         }
         for b in self.booms.iter() {
             let k = (b.t / b.dur).clamp(0.0, 1.0);
-            let r = b.r * (0.25 + k * 0.60);
-            let glow = Color::new(b.color.r, b.color.g, b.color.b, (1.0 - k) * 0.42);
-            let wire = Color::new(b.color.r, b.color.g, b.color.b, (1.0 - k) * 0.75);
-            draw_sphere(b.pos, r, None, glow);
-            draw_sphere_wires(b.pos, r, None, wire);
+            let fade = (1.0 - k).powf(1.6);
+            // 尺寸收着点、亮度给足：读起来是"炸了一下"，而不是一团半透明球
+            // 外圈用弹体颜色掺白，霜爆偏冷、火球偏暖
+            let r = b.r * (0.45 + k * 0.45);
+            let warm = Color::new(
+                0.55 + 0.45 * b.color.r,
+                0.55 + 0.45 * b.color.g,
+                0.55 + 0.45 * b.color.b,
+                fade * 0.55,
+            );
+            draw_sphere(b.pos, r, None, warm);
+            draw_sphere(
+                b.pos,
+                r * 0.6,
+                None,
+                Color::new(1.0, 0.96, 0.86, fade * 0.90),
+            );
+            draw_sphere_wires(b.pos, r, None, Color::new(1.0, 0.90, 0.70, fade * 0.50));
         }
     }
 }

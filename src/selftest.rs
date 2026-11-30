@@ -29,9 +29,21 @@ pub fn run() {
 
     let sy = world.surface_y(4, 4);
     check!(fails, "地表高度合理", sy > 3 && sy < CH - 8);
-    check!(fails, "地表下方为固体", world.block_at(4, sy - 1, 4).solid());
-    check!(fails, "地表上方为空气", !world.block_at(4, sy + 1, 4).solid());
-    check!(fails, "y=0 为基岩", world.block_at(4, 0, 4) == Block::Bedrock);
+    check!(
+        fails,
+        "地表下方为固体",
+        world.block_at(4, sy - 1, 4).solid()
+    );
+    check!(
+        fails,
+        "地表上方为空气",
+        !world.block_at(4, sy + 1, 4).solid()
+    );
+    check!(
+        fails,
+        "y=0 为基岩",
+        world.block_at(4, 0, 4) == Block::Bedrock
+    );
 
     // ---- 射线
     let origin = vec3(4.5, sy as f32 + 6.0, 4.5);
@@ -86,7 +98,11 @@ pub fn run() {
     // ---- 方块编辑
     let old = world.block_at(4, sy - 1, 4);
     world.set_block(4, sy - 1, 4, Block::Air);
-    check!(fails, "破坏方块生效", world.block_at(4, sy - 1, 4) == Block::Air);
+    check!(
+        fails,
+        "破坏方块生效",
+        world.block_at(4, sy - 1, 4) == Block::Air
+    );
     world.set_block(4, sy - 1, 4, old);
     check!(fails, "回填方块生效", world.block_at(4, sy - 1, 4) == old);
 
@@ -122,7 +138,11 @@ pub fn run() {
     // ---- 敌人与爆炸
     enemies.spawn(vec3(6.5, sy as f32 + 1.0, 8.5));
     let killed = enemies.damage_at(vec3(6.5, sy as f32 + 1.0, 8.5), 2.0, 50.0);
-    check!(fails, "爆炸伤害可击杀魔物", killed >= 1 && enemies.len() == 0);
+    check!(
+        fails,
+        "爆炸伤害可击杀魔物",
+        killed >= 1 && enemies.len() == 0
+    );
 
     spell::carve(&mut world, vec3(4.5, (sy - 1) as f32 + 0.5, 4.5), 1.6);
     check!(

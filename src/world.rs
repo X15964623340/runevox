@@ -93,10 +93,8 @@ impl Block {
 const TILES: u32 = 10;
 
 fn hash_u32(x: u32, y: u32, salt: u32) -> f32 {
-    let mut h = x
-        .wrapping_mul(0x9e37_79b1)
-        ^ y.wrapping_mul(0x85eb_ca6b)
-        ^ salt.wrapping_mul(0xc2b2_ae35);
+    let mut h =
+        x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca6b) ^ salt.wrapping_mul(0xc2b2_ae35);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2c1b_3c6d);
     h ^= h >> 12;
@@ -156,8 +154,7 @@ fn tile_color(tile: u32, px: u32, py: u32) -> Color {
         6 => {
             let cx = 7.5;
             let cy = 7.5;
-            let d = (((px as f32 - cx).powi(2) + (py as f32 - cy).powi(2)).sqrt()
-                * 1.6) as u32;
+            let d = (((px as f32 - cx).powi(2) + (py as f32 - cy).powi(2)).sqrt() * 1.6) as u32;
             let ring = if d % 2 == 0 { 1.0 } else { 0.84 };
             let k = (0.86 + n * 0.18) * ring;
             rgb(0.55 * k, 0.42 * k, 0.26 * k)
@@ -209,8 +206,7 @@ pub fn make_atlas() -> Texture2D {
 // ---------------------------------------------------------------- 噪声
 
 fn hash2i(x: i32, z: i32, seed: u32) -> f32 {
-    let mut h = (x as u32)
-        .wrapping_mul(0x27d4_eb2d)
+    let mut h = (x as u32).wrapping_mul(0x27d4_eb2d)
         ^ (z as u32).wrapping_mul(0x1656_67b1)
         ^ seed.wrapping_mul(0x9e37_79b9);
     h ^= h >> 15;
@@ -617,9 +613,21 @@ impl World {
             0
         };
 
-        let ddx = if d.x.abs() < 1e-6 { f32::INFINITY } else { (1.0 / d.x).abs() };
-        let ddy = if d.y.abs() < 1e-6 { f32::INFINITY } else { (1.0 / d.y).abs() };
-        let ddz = if d.z.abs() < 1e-6 { f32::INFINITY } else { (1.0 / d.z).abs() };
+        let ddx = if d.x.abs() < 1e-6 {
+            f32::INFINITY
+        } else {
+            (1.0 / d.x).abs()
+        };
+        let ddy = if d.y.abs() < 1e-6 {
+            f32::INFINITY
+        } else {
+            (1.0 / d.y).abs()
+        };
+        let ddz = if d.z.abs() < 1e-6 {
+            f32::INFINITY
+        } else {
+            (1.0 / d.z).abs()
+        };
 
         let mut tmx = if step_x == 0 {
             f32::INFINITY
@@ -825,12 +833,42 @@ const FACE_DIR: [(i32, i32, i32); 6] = [
 
 // 每个面的 4 个角（相对方块原点），逆时针朝外
 const FACE_CORNERS: [[[f32; 3]; 4]; 6] = [
-    [[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
-    [[0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
-    [[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]],
-    [[0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-    [[1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0]],
-    [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+    [
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0],
+        [1.0, 0.0, 1.0],
+    ],
+    [
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0],
+    ],
+    [
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [1.0, 1.0, 0.0],
+    ],
+    [
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0],
+    ],
+    [
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0],
+    ],
+    [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+    ],
 ];
 
 const FACE_UV: [[[f32; 2]; 4]; 6] = [
