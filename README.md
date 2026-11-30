@@ -13,6 +13,18 @@
 
 ---
 
+## 拉取与运行
+
+```bash
+git clone https://github.com/X15964623340/runevox.git
+cd runevox
+cargo run              # 需要 Rust 1.75+
+```
+
+首次编译会拉 macroquad 及其依赖，Windows 上约 1 分钟。Linux 需要 `libx11-dev libxi-dev libgl1-mesa-dev`。
+
+---
+
 ## 现在能玩到什么
 
 | 模块 | 状态 |
@@ -135,3 +147,7 @@ cargo run -- --shot out.png --cast    # 顺便演示一次施法
 ---
 
 有任何一块想深挖（比如把生成搬到线程、加雾、做控制流符文），直接说，我可以接着改这份骨架。
+
+## License
+
+MIT © 2026 X15964623340
