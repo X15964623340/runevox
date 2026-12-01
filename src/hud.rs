@@ -280,8 +280,15 @@ impl Hud {
         let px = sw - pw - 46.0;
         let py = 76.0;
         let rows = Rune::ALL.len();
-        // 符文从 12 个涨到 16 个以后，行距收紧一点才能一屏放下
-        let row_h = if rows > 12 { 29.0 } else { 34.0 };
+        // 符文涨到 18 个以后，行距要再收一点才能一屏放下；
+        // 收紧后放不下第二行说明，类型标签改为和名字同一行的窄标签
+        let row_h = if rows > 16 {
+            27.0
+        } else if rows > 12 {
+            31.0
+        } else {
+            34.0
+        };
         let ph = 82.0 + rows as f32 * row_h + 64.0;
 
         draw_rectangle(px - 16.0, py - 46.0, pw + 32.0, ph, PANEL_BG);
@@ -308,25 +315,27 @@ impl Hud {
                     Color::new(0.20, 0.26, 0.45, 0.75),
                 );
             }
-            draw_rectangle(px, y, 26.0, 26.0, Color::new(0.03, 0.04, 0.07, 0.9));
-            draw_rectangle_lines(px, y, 26.0, 26.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
-            self.text(r.glyph(), px + 6.0, y + 19.0, 17.0, r.color());
+            draw_rectangle(px, y, 24.0, 24.0, Color::new(0.03, 0.04, 0.07, 0.9));
+            draw_rectangle_lines(px, y, 24.0, 24.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.15));
+            self.text(r.glyph(), px + 5.0, y + 18.0, 16.0, r.color());
 
-            self.text(r.name(), px + 36.0, y + 13.0, 15.0, TEXT);
             let (kind, kc) = if r.is_effect() {
                 ("效果", Color::new(0.95, 0.72, 0.42, 1.0))
             } else if r.is_control() {
                 ("控制", Color::new(0.50, 0.94, 0.88, 1.0))
+            } else if r.is_structural() {
+                ("结构", Color::new(0.90, 0.86, 0.72, 1.0))
             } else {
                 ("修饰", Color::new(0.72, 0.78, 1.0, 1.0))
             };
-            self.text(kind, px + 36.0, y + 26.0, 11.0, kc);
 
-            self.text(r.desc(), px + 84.0, y + 13.0, 12.0, TEXT_DIM);
+            self.text(r.name(), px + 32.0, y + 17.0, 14.0, TEXT);
+            self.text(kind, px + 72.0, y + 17.0, 11.0, kc);
+            self.text(r.desc(), px + 104.0, y + 17.0, 12.0, TEXT_DIM);
 
             let cost = format!("{:.0}", r.mana());
             let w = self.tw(&cost, 13.0);
-            self.text(&cost, px + pw - w - 4.0, y + 18.0, 13.0, ACCENT);
+            self.text(&cost, px + pw - w - 4.0, y + 17.0, 13.0, ACCENT);
         }
 
         let fy = py + 30.0 + rows as f32 * row_h;

@@ -147,8 +147,113 @@ pub fn run() {
         steps.len() == 3
             && steps
                 .iter()
-                .all(|s| s.guard == Some(spell::Guard::FoeInSight))
+                .all(|s| s.guards == vec![spell::Guard::FoeInSight])
             && (steps[0].at - spell::DELAY_STEP).abs() < 0.01
+    );
+
+    // ---- 段结构：启 / 合 把控制符文的作用范围扩到一整段
+    let (steps, cost) = spell::compile(&[Rune::Open, Rune::Ember, Rune::Frost, Rune::Close]);
+    check!(
+        fails,
+        "段里两条效果各自成步",
+        steps.len() == 2
+            && steps.iter().all(|s| s.at.abs() < 0.001)
+            && (cost - 14.0 - 9.0 - 4.0).abs() < 0.01
+    );
+
+    let (steps, _) = spell::compile(&[
+        Rune::Guard,
+        Rune::Open,
+        Rune::Ember,
+        Rune::Frost,
+        Rune::Close,
+    ]);
+    check!(
+        fails,
+        "伺机罩住整段：两条都带条件",
+        steps.len() == 2
+            && steps
+                .iter()
+                .all(|s| s.guards == vec![spell::Guard::FoeInSight])
+    );
+
+    let (steps, cost) = spell::compile(&[
+        Rune::Echo,
+        Rune::Open,
+        Rune::Ember,
+        Rune::Frost,
+        Rune::Close,
+    ]);
+    // 段内没有延迟，整段按 BLOCK_MIN 计长，重复三遍各错开 BLOCK_MIN + ECHO_GAP
+    let wave = spell::BLOCK_MIN + spell::ECHO_GAP;
+    check!(
+        fails,
+        "回响罩住整段：两段效果各放三遍",
+        steps.len() == 6 && (steps[4].at - wave * 2.0).abs() < 0.01
+    );
+    check!(
+        fails,
+        "段重复按展开后的条数计费",
+        (cost - 79.0).abs() < 0.01
+    );
+
+    let (steps, _) = spell::compile(&[
+        Rune::Guard,
+        Rune::Open,
+        Rune::Urgent,
+        Rune::Open,
+        Rune::Ember,
+        Rune::Close,
+        Rune::Close,
+    ]);
+    check!(
+        fails,
+        "嵌套段的条件层层叠加",
+        steps.len() == 1
+            && steps[0].guards == vec![spell::Guard::FoeInSight, spell::Guard::NearDeath]
+    );
+
+    let (steps, _) = spell::compile(&[
+        Rune::Open,
+        Rune::Delay,
+        Rune::Ember,
+        Rune::Close,
+        Rune::Frost,
+    ]);
+    check!(
+        fails,
+        "段结束后外层时间轴接着排",
+        steps.len() == 2
+            && (steps[0].at - spell::DELAY_STEP).abs() < 0.01
+            && (steps[1].at - spell::DELAY_STEP).abs() < 0.01
+    );
+
+    let (steps, _) = spell::compile(&[Rune::Close, Rune::Ember]);
+    check!(
+        fails,
+        "多余的合拢被忽略",
+        steps.len() == 1 && steps[0].cast.rune == Rune::Ember
+    );
+
+    let (steps, cost) = spell::compile(&[Rune::Open, Rune::Ember]);
+    check!(
+        fails,
+        "未合拢的段自动收口",
+        steps.len() == 1 && (cost - 16.0).abs() < 0.01
+    );
+
+    // 修饰也按层走：开段时整份带进去，合拢时没等到效果的作废，不会漏到段外
+    let (steps, _) = spell::compile(&[Rune::Split, Rune::Open, Rune::Ember, Rune::Close]);
+    check!(
+        fails,
+        "开段前的修饰带进段里",
+        steps.len() == 1 && steps[0].cast.mods.split == 1
+    );
+    let (steps, _) = spell::compile(&[Rune::Open, Rune::Split, Rune::Close, Rune::Ember]);
+    check!(
+        fails,
+        "段内没等到效果的修饰不漏到段外",
+        steps.len() == 1 && steps[0].cast.mods.split == 0
     );
 
     // ---- 施法
@@ -194,6 +299,71 @@ pub fn run() {
         fired && guarded.projectiles.len() == 1
     );
     guarded.projectiles.clear();
+
+    // 整段被条件挡下：两条一起跳过，只留下控制与结构符文的钱
+    let mut gblock = SpellSystem::new();
+    gblock.program = vec![
+        Rune::Guard,
+        Rune::Open,
+        Rune::Ember,
+        Rune::Frost,
+        Rune::Close,
+    ];
+    let mut pgb = Player::new(vec3(4.5, sy as f32 + 2.0, 4.5));
+    pgb.mana = pgb.max_mana;
+    let mut egb = Enemies::new();
+    let fired = gblock.try_cast(&mut pgb, vec3(0.0, 0.0, 1.0), &mut world, &mut egb);
+    check!(
+        fails,
+        "视野内无魔物时整段都不发射",
+        fired && gblock.projectiles.is_empty()
+    );
+    check!(
+        fails,
+        "整段跳过只收控制与结构的魔力",
+        (pgb.max_mana - pgb.mana - 10.0).abs() < 0.01
+    );
+
+    egb.spawn(vec3(4.5, sy as f32 + 1.2, 10.5));
+    gblock.cooldown = 0.0;
+    pgb.mana = pgb.max_mana;
+    let fired = gblock.try_cast(&mut pgb, vec3(0.0, 0.0, 1.0), &mut world, &mut egb);
+    check!(
+        fails,
+        "视野内有魔物时整段放行",
+        fired && gblock.projectiles.len() == 2
+    );
+
+    // 整段重复：一波一波按段的长度错开
+    let mut rblock = SpellSystem::new();
+    rblock.program = vec![Rune::Echo, Rune::Open, Rune::Ember, Rune::Close];
+    let mut prb = Player::new(vec3(4.5, sy as f32 + 2.0, 4.5));
+    prb.mana = prb.max_mana;
+    let mut erb = Enemies::new();
+    let fired = rblock.try_cast(&mut prb, vec3(0.0, 0.0, 1.0), &mut world, &mut erb);
+    check!(
+        fails,
+        "整段重复第一波当帧落地",
+        fired
+            && rblock
+                .progress()
+                .map(|(done, total, _)| done == 1 && total == 3)
+                .unwrap_or(false)
+    );
+    rblock.update(
+        spell::BLOCK_MIN + spell::ECHO_GAP + 0.02,
+        &mut world,
+        &mut prb,
+        &mut erb,
+    );
+    check!(
+        fails,
+        "整段重复第二波按段的长度错开",
+        rblock
+            .progress()
+            .map(|(done, total, _)| done == 2 && total == 3)
+            .unwrap_or(false)
+    );
 
     let mut delayed = SpellSystem::new();
     delayed.program = vec![Rune::Delay, Rune::Mend];

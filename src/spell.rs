@@ -25,15 +25,19 @@ pub enum Rune {
     Echo,
     Guard,
     Urgent,
+    Open,
+    Close,
 }
 
 /// 迟滞每条增加的等待秒数
 pub const DELAY_STEP: f32 = 0.8;
 /// 回响重复之间的间隔秒数
 pub const ECHO_GAP: f32 = 0.18;
+/// 一段程序的最短长度：段内没有延迟时，靠它把重复的几遍错开
+pub const BLOCK_MIN: f32 = 0.24;
 
 impl Rune {
-    pub const ALL: [Rune; 16] = [
+    pub const ALL: [Rune; 18] = [
         Rune::Ember,
         Rune::Frost,
         Rune::Stone,
@@ -50,6 +54,8 @@ impl Rune {
         Rune::Echo,
         Rune::Guard,
         Rune::Urgent,
+        Rune::Open,
+        Rune::Close,
     ];
 
     pub fn is_effect(self) -> bool {
@@ -62,6 +68,11 @@ impl Rune {
     /// 控制类符文不改效果本身，只改它什么时候放、放几次、要不要放
     pub fn is_control(self) -> bool {
         matches!(self, Rune::Delay | Rune::Echo | Rune::Guard | Rune::Urgent)
+    }
+
+    /// 结构类符文只划范围：让控制符文能罩住一整段，而不是紧跟的那一条
+    pub fn is_structural(self) -> bool {
+        matches!(self, Rune::Open | Rune::Close)
     }
 
     pub fn glyph(self) -> &'static str {
@@ -82,6 +93,8 @@ impl Rune {
             Rune::Echo => "环",
             Rune::Guard => "若",
             Rune::Urgent => "急",
+            Rune::Open => "启",
+            Rune::Close => "合",
         }
     }
 
@@ -103,6 +116,8 @@ impl Rune {
             Rune::Echo => "回响",
             Rune::Guard => "伺机",
             Rune::Urgent => "危急",
+            Rune::Open => "启程",
+            Rune::Close => "合拢",
         }
     }
 
@@ -124,6 +139,8 @@ impl Rune {
             Rune::Echo => "下一发法术重复 3 次，间隔 0.18 秒",
             Rune::Guard => "视野内有魔物才发射，否则跳过并退魔",
             Rune::Urgent => "生命低于 40% 才生效，否则跳过并退魔",
+            Rune::Open => "开启一个段：控制符文作用于整段",
+            Rune::Close => "合拢当前段，时间轴回到外层",
         }
     }
 
@@ -138,6 +155,8 @@ impl Rune {
             Rune::Echo => 6.0,
             Rune::Guard => 6.0,
             Rune::Urgent => 5.0,
+            Rune::Open => 2.0,
+            Rune::Close => 2.0,
             _ => 4.0,
         }
     }
@@ -152,6 +171,8 @@ impl Rune {
             Rune::Delay | Rune::Echo | Rune::Guard | Rune::Urgent => {
                 Color::new(0.50, 0.94, 0.88, 1.0)
             }
+            // 结构符文是"骨架"，颜色刻意比修饰淡一档，不跟效果抢眼
+            Rune::Open | Rune::Close => Color::new(0.90, 0.86, 0.72, 1.0),
             _ => Color::new(0.78, 0.70, 1.0, 1.0),
         }
     }
@@ -190,13 +211,15 @@ pub struct Cast {
     pub mods: Mods,
 }
 
-/// 程序里的一步：什么时刻、放什么、要不要先过条件
-#[derive(Clone, Copy, Debug)]
+/// 程序里的一步：什么时刻、放什么、要先过哪些条件
+///
+/// 条件是个列表而不是单个：段可以嵌套，外层的「若」和内层的「急」会一起压在同一步上。
+#[derive(Clone, Debug)]
 pub struct Step {
     pub cast: Cast,
     pub at: f32,
     pub cost: f32,
-    pub guard: Option<Guard>,
+    pub guards: Vec<Guard>,
 }
 
 /// 条件在"要放的那一刻"才算，所以法术会等、会跳过
@@ -208,54 +231,182 @@ pub enum Guard {
     NearDeath,
 }
 
-/// 把符文序列编译成带时间轴的程序，同时返回总魔力消耗。
-///
-/// 修饰只作用于紧随其后的效果；控制符文改写那条效果的时刻、次数和前提：
-/// 迟滞把时刻往后推，回响把一条展开成三条，伺机/危急挂一个运行时条件。
-pub fn compile(program: &[Rune]) -> (Vec<Step>, f32) {
-    let mut steps = Vec::new();
-    let mut mods = Mods::default();
-    let mut delay = 0.0f32;
-    let mut repeat = 1u32;
-    let mut guard: Option<Guard> = None;
-    let mut cost = 0.0;
-    let mut clock = 0.0f32;
+/// 攒在手里的控制状态：下一个效果、或者下一个段，会把它接手过去
+#[derive(Clone, Debug)]
+struct Ctrl {
+    delay: f32,
+    repeat: u32,
+    guards: Vec<Guard>,
+}
 
-    for r in program {
-        match r {
-            Rune::Split => mods.split += 1,
-            Rune::Seek => mods.seek = true,
-            Rune::Pierce => mods.pierce += 1,
-            Rune::Haste => mods.speed *= 1.6,
-            Rune::Blast => mods.blast += 1.7,
-            Rune::Giant => mods.size *= 1.75,
-            Rune::Endure => mods.life *= 2.0,
-            Rune::Delay => delay += DELAY_STEP,
-            Rune::Echo => repeat += 2,
-            Rune::Guard => guard = Some(Guard::FoeInSight),
-            Rune::Urgent => guard = Some(Guard::NearDeath),
-            _ => {
-                // 效果：按当前时间轴排位置，回响在这里展开成多条
-                for k in 0..repeat {
-                    steps.push(Step {
-                        cast: Cast { rune: *r, mods },
-                        at: clock + delay + k as f32 * ECHO_GAP,
-                        cost: r.mana(),
-                        guard,
-                    });
-                }
-                cost += r.mana() * repeat as f32;
-                clock += delay + (repeat - 1) as f32 * ECHO_GAP;
-                mods = Mods::default();
-                delay = 0.0;
-                repeat = 1;
-                guard = None;
-            }
-        }
-        if !r.is_effect() {
-            cost += r.mana();
+impl Ctrl {
+    fn new() -> Ctrl {
+        Ctrl {
+            delay: 0.0,
+            repeat: 1,
+            guards: Vec::new(),
         }
     }
+
+    fn push(&mut self, r: Rune) {
+        match r {
+            Rune::Delay => self.delay += DELAY_STEP,
+            Rune::Echo => self.repeat += 2,
+            Rune::Guard => self.guards.push(Guard::FoeInSight),
+            Rune::Urgent => self.guards.push(Guard::NearDeath),
+            _ => {}
+        }
+    }
+}
+
+/// 解析后的节点：一条效果，或者一段被控制符文罩住的程序
+#[derive(Clone, Debug)]
+enum Node {
+    Cast { cast: Cast, ctrl: Ctrl },
+    Block { ctrl: Ctrl, body: Vec<Node> },
+}
+
+/// 一层还没合拢的段：段自己攒的修饰与控制，段里已经排好的节点
+struct Frame {
+    ctrl: Ctrl,
+    mods: Mods,
+    nodes: Vec<Node>,
+}
+
+impl Frame {
+    fn new() -> Frame {
+        Frame {
+            ctrl: Ctrl::new(),
+            mods: Mods::default(),
+            nodes: Vec::new(),
+        }
+    }
+}
+
+/// 第一遍：符文序列 -> 节点树。修饰和控制都是"等下一个效果或段"，
+/// 但两者都只在当前这一层里攒：开段时整份带进去，合拢时没等到效果的就作废，不会漏到段外。
+///
+/// 合拢时多出来的「合」被忽略；没合拢的「启」在结尾自动收口，写错括号不会让整条序列作废。
+fn parse(program: &[Rune]) -> Vec<Node> {
+    let mut frames = vec![Frame::new()];
+    // 段自己的控制状态单独记：合拢时才知道这一段被谁罩着
+    let mut block_ctrls: Vec<Ctrl> = Vec::new();
+
+    for r in program {
+        match *r {
+            Rune::Split => frames.last_mut().unwrap().mods.split += 1,
+            Rune::Seek => frames.last_mut().unwrap().mods.seek = true,
+            Rune::Pierce => frames.last_mut().unwrap().mods.pierce += 1,
+            Rune::Haste => frames.last_mut().unwrap().mods.speed *= 1.6,
+            Rune::Blast => frames.last_mut().unwrap().mods.blast += 1.7,
+            Rune::Giant => frames.last_mut().unwrap().mods.size *= 1.75,
+            Rune::Endure => frames.last_mut().unwrap().mods.life *= 2.0,
+            Rune::Open => {
+                // 段继承此刻攒着的控制与修饰，段内重新开始攒
+                let parent = frames.last_mut().unwrap();
+                let ctrl = std::mem::replace(&mut parent.ctrl, Ctrl::new());
+                let mods = std::mem::replace(&mut parent.mods, Mods::default());
+                block_ctrls.push(ctrl);
+                frames.push(Frame {
+                    mods,
+                    ..Frame::new()
+                });
+            }
+            Rune::Close => {
+                if frames.len() > 1 {
+                    close_block(&mut frames, &mut block_ctrls);
+                }
+                // 没有开着的段：这枚「合」就是废符，直接丢掉
+            }
+            Rune::Delay | Rune::Echo | Rune::Guard | Rune::Urgent => {
+                frames.last_mut().unwrap().ctrl.push(*r);
+            }
+            _ => {
+                let frame = frames.last_mut().unwrap();
+                let ctrl = std::mem::replace(&mut frame.ctrl, Ctrl::new());
+                let mods = std::mem::replace(&mut frame.mods, Mods::default());
+                frame.nodes.push(Node::Cast {
+                    cast: Cast { rune: *r, mods },
+                    ctrl,
+                });
+            }
+        }
+    }
+
+    while frames.len() > 1 {
+        close_block(&mut frames, &mut block_ctrls);
+    }
+    frames.pop().map(|f| f.nodes).unwrap_or_default()
+}
+
+fn close_block(frames: &mut Vec<Frame>, block_ctrls: &mut Vec<Ctrl>) {
+    let frame = frames.pop().unwrap();
+    let ctrl = block_ctrls.pop().unwrap_or_else(Ctrl::new);
+    if let Some(parent) = frames.last_mut() {
+        parent.nodes.push(Node::Block {
+            ctrl,
+            body: frame.nodes,
+        });
+    }
+}
+
+/// 第二遍：节点树 -> 带绝对时刻的步骤列表，返回这一段排到几点。
+///
+/// 段被重复时先量出自己的长度，再整段平移着排几遍；外层条件沿树往下传。
+fn flatten(nodes: &[Node], start: f32, outer: &[Guard], steps: &mut Vec<Step>) -> f32 {
+    let mut t = start;
+    for n in nodes {
+        match n {
+            Node::Cast { cast, ctrl } => {
+                for k in 0..ctrl.repeat {
+                    let mut guards = outer.to_vec();
+                    guards.extend_from_slice(&ctrl.guards);
+                    steps.push(Step {
+                        cast: *cast,
+                        at: t + ctrl.delay + k as f32 * ECHO_GAP,
+                        cost: cast.rune.mana(),
+                        guards,
+                    });
+                }
+                // 时间轴停在最后一条上，后面的效果从这里接着排
+                t += ctrl.delay + (ctrl.repeat - 1) as f32 * ECHO_GAP;
+            }
+            Node::Block { ctrl, body } => {
+                // 先空排一遍量长度：段内没有延迟时按 BLOCK_MIN 算，重复的几遍才不会挤在同一刻
+                let mut probe = Vec::new();
+                let len = flatten(body, 0.0, &[], &mut probe).max(BLOCK_MIN);
+                let mut guards = outer.to_vec();
+                guards.extend_from_slice(&ctrl.guards);
+                for k in 0..ctrl.repeat {
+                    let off = ctrl.delay + k as f32 * (len + ECHO_GAP);
+                    flatten(body, t + off, &guards, steps);
+                }
+                t += ctrl.delay + (ctrl.repeat - 1) as f32 * (len + ECHO_GAP) + len;
+            }
+        }
+    }
+    t
+}
+
+/// 把符文序列编译成带时间轴的程序，同时返回总魔力消耗。
+///
+/// 修饰只作用于紧随其后的效果；控制符文改写它后面那个效果（或那一段）的时刻、次数和前提：
+/// 迟滞把时刻往后推，回响把一条展开成三条，伺机/危急挂一个运行时条件。
+/// 「启」「合」把控制的作用范围从"一条"扩到"一段"，段可以嵌套。
+pub fn compile(program: &[Rune]) -> (Vec<Step>, f32) {
+    let nodes = parse(program);
+    let mut steps = Vec::new();
+    flatten(&nodes, 0.0, &[], &mut steps);
+    // 段重复会让后面的步骤排到更早的步骤前面，统一按时刻排一次，pump 才能顺序消费
+    steps.sort_by(|a, b| a.at.total_cmp(&b.at));
+
+    // 效果按实际展开的条数计费，控制/修饰/结构符文只收一次
+    let cost = steps.iter().map(|s| s.cost).sum::<f32>()
+        + program
+            .iter()
+            .filter(|r| !r.is_effect())
+            .map(|r| r.mana())
+            .sum::<f32>();
     (steps, cost)
 }
 
@@ -325,7 +476,7 @@ impl SpellSystem {
             beams: Vec::new(),
             booms: Vec::new(),
             cooldown: 0.0,
-            cap: 8,
+            cap: 10,
             run: None,
             note: None,
         }
@@ -393,20 +544,26 @@ impl SpellSystem {
         };
         run.clock += dt;
         while run.cursor < run.steps.len() {
-            let step = run.steps[run.cursor];
+            let step = run.steps[run.cursor].clone();
             if step.at > run.clock {
                 break;
             }
-            if let Some(g) = step.guard {
-                if !guard_holds(g, player.eye(), run.aim, player, enemies) {
-                    player.mana = (player.mana + step.cost).min(player.max_mana);
-                    self.note = Some(match g {
-                        Guard::FoeInSight => "伺机：视野里没有魔物，跳过一条".to_owned(),
-                        Guard::NearDeath => "危急：伤势还不够重，跳过一条".to_owned(),
-                    });
-                    run.cursor += 1;
-                    continue;
+            // 一步可能同时挂着外层段和内层段的条件，全过才放
+            let mut blocked = None;
+            for g in step.guards.iter() {
+                if !guard_holds(*g, player.eye(), run.aim, player, enemies) {
+                    blocked = Some(*g);
+                    break;
                 }
+            }
+            if let Some(g) = blocked {
+                player.mana = (player.mana + step.cost).min(player.max_mana);
+                self.note = Some(match g {
+                    Guard::FoeInSight => "伺机：视野里没有魔物，跳过这一步".to_owned(),
+                    Guard::NearDeath => "危急：伤势还不够重，跳过这一步".to_owned(),
+                });
+                run.cursor += 1;
+                continue;
             }
             self.fire(step.cast, run.aim, player, world, enemies);
             run.cursor += 1;

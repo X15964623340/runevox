@@ -12,7 +12,7 @@
 ## 提交之前
 
 ```bash
-cargo run -- --selftest     # 21 项断言，必须全绿
+cargo run -- --selftest     # 49 项断言，必须全绿
 cargo fmt                   # 统一格式
 cargo clippy -- -D warnings # 有告警就顺手清掉
 ```
@@ -32,10 +32,11 @@ cargo run -- --gif media/demo.gif
 ## 想加一个新符文
 
 1. 在 `src/spell.rs` 的 `Rune` 枚举里加一个变体。
-2. 补 `ALL`、`glyph()`、`name()`、`desc()`、`mana()`、`color()`、`is_effect()`。
-3. 修饰类：在 `compile()` 里加分支，往 `Mods` 上累加。
-4. 效果类：在 `try_cast()` 里加分支，产出 `Projectile` 或直接改世界。
-5. 在 `selftest.rs` 补一条断言（编译出几条指令、耗魔对不对），在 README 的符文表里补一行。
+2. 补 `ALL`、`glyph()`、`name()`、`desc()`、`mana()`、`color()`、`is_effect()` / `is_control()` / `is_structural()`。
+3. 修饰类：在 `parse()` 的修饰分支里往 `Mods` 上累加。
+4. 效果类：在 `fire()` 里加分支，产出 `Projectile` 或直接改世界。
+5. 控制类：进 `Ctrl::push`，要新的判断就在 `guard_holds()` 里加一种 `Guard`。
+6. 在 `selftest.rs` 补一条断言（编译出几步、时刻和耗魔对不对），在 README 的符文表里补一行。
 
 ## 报问题
 

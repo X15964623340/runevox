@@ -225,6 +225,20 @@ async fn run(shot: Option<String>, gif: Option<String>) {
     }
 
     let mut spells = SpellSystem::new();
+    // --program "环启分火追冰合"：按符文里的字直接指定一套序列，省得每次手点
+    if let Some(i) = std::env::args().position(|a| a == "--program") {
+        if let Some(spec) = std::env::args().nth(i + 1) {
+            let mut program: Vec<Rune> = Vec::new();
+            for ch in spec.chars() {
+                if let Some(r) = Rune::ALL.iter().find(|r| r.glyph().starts_with(ch)) {
+                    if program.len() < spells.cap {
+                        program.push(*r);
+                    }
+                }
+            }
+            spells.program = program;
+        }
+    }
     let mut enemies = Enemies::new();
     let mut h = Hud::new(font);
     // 出图时不要开场提示，画面干净
@@ -283,7 +297,7 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                 if spells.push_rune(r) {
                     h.say(format!("追加符文：{}", r.name()));
                 } else {
-                    h.say("序列已满（上限 8），先撤销一个");
+                    h.say(format!("序列已满（上限 {}），先撤销一个", spells.cap));
                 }
             }
             if is_key_pressed(KeyCode::Backspace) {
