@@ -5,6 +5,9 @@
 # 本机的 cargo 配置（含本地路径、代理），每台机器不同
 /.cargo/config.toml
 
+# 打出来的 Linux 客户端包
+/dist
+
 # 编辑器
 .vscode/
 .idea/

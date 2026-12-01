@@ -62,6 +62,19 @@ cargo run
 
 Windows 上双击 `run.bat` 也行。CI 会在 Linux、Windows、macOS 上各编译一遍并跑 49 项自检，打 `v*` 标签还会自动出三平台 release 包。Linux 需要 `libx11-dev libxi-dev libgl1-mesa-dev`。
 
+### Linux 客户端包
+
+```bash
+./packaging/package.sh    # 编 release，出 dist/runevox-<版本>-linux-x86_64/ 和 .tar.gz
+./dist/runevox-0.2.0-linux-x86_64/install.sh   # 装进 ~/.local，不需要 sudo
+```
+
+包里是 1.7 MB 单文件二进制（只依赖 libc / libm / libgcc，X11 和 GL 运行时加载）、
+启动脚本、安装脚本、桌面图标和 `.desktop` 条目；装完在终端敲 `runevox` 或在应用菜单里搜 *RuneVox*。
+鼠标在 Linux 下走的是 pointer grab + XI2 原始位移，并且**轮询窗口焦点**：Alt-Tab 切走会自动放开指针，切回来再抓住，
+不会出现"指针被关在游戏窗口里"的老问题。
+
+
 ### 几个命令行开关
 
 ```bash

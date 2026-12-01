@@ -6,6 +6,8 @@
 //! 录动图：cargo run -- --gif demo.gif
 mod entities;
 mod hud;
+#[cfg(target_os = "linux")]
+mod linux_focus;
 mod player;
 mod selftest;
 mod spell;
@@ -133,8 +135,59 @@ fn warp_cursor_center() {
     }
 }
 
-#[cfg(not(windows))]
-fn warp_cursor_center() {}
+/// 鼠标抓取状态：想不想抓（在玩时才抓），窗口有没有焦点。
+///
+/// 失焦就放开鼠标，Alt-Tab 出去时指针不会被关在窗口里；切回来再抓。
+struct MouseCapture {
+    want: bool,
+    grabbed: bool,
+    #[cfg(target_os = "linux")]
+    focus: Option<linux_focus::FocusWatch>,
+}
+
+impl MouseCapture {
+    fn new() -> MouseCapture {
+        MouseCapture {
+            want: false,
+            grabbed: false,
+            #[cfg(target_os = "linux")]
+            focus: linux_focus::FocusWatch::new("RuneVox"),
+        }
+    }
+
+    fn set_want(&mut self, want: bool) {
+        self.want = want;
+        self.apply();
+    }
+
+    /// 每帧调用：焦点变了就松开或抓回，返回是否切换过（切换后坐标会跳，要重新对齐）
+    fn poll(&mut self) -> bool {
+        let before = self.grabbed;
+        self.apply();
+        before != self.grabbed
+    }
+
+    fn apply(&mut self) {
+        #[cfg(target_os = "linux")]
+        let focused = self.focus.as_mut().map(|f| f.focused()).unwrap_or(true);
+        #[cfg(not(target_os = "linux"))]
+        let focused = true;
+
+        let on = self.want && focused;
+        if on == self.grabbed {
+            return;
+        }
+        self.grabbed = on;
+
+        #[cfg(windows)]
+        show_mouse(!on);
+        #[cfg(not(windows))]
+        {
+            set_cursor_grab(on);
+            show_mouse(!on);
+        }
+    }
+}
 
 /// macroquad 的屏幕数据是自下而上的 RGBA8，动图编码要自上而下，
 /// 顺便做一次盒式降采样：既缩小体积，也把纹理高频噪声抹平，LZW 压得更狠
@@ -250,7 +303,7 @@ async fn run(shot: Option<String>, gif: Option<String>) {
     }
 
     let mut visited: HashSet<(i32, i32)> = HashSet::new();
-    let mut prev_mouse = mouse_position_local();
+    let mut prev_mouse = vec2(mouse_position().0, mouse_position().1);
     let mut action_cd = 0.0f32;
     let mut frames: u32 = 0;
     let mut fps_smooth = 60.0f32;
@@ -260,7 +313,8 @@ async fn run(shot: Option<String>, gif: Option<String>) {
     const GIF_START: u32 = 6;
     const GIF_END: u32 = 46;
 
-    show_mouse(false);
+    let mut capture = MouseCapture::new();
+    capture.set_want(true);
 
     loop {
         let dt = get_frame_time().min(0.05);
@@ -275,8 +329,11 @@ async fn run(shot: Option<String>, gif: Option<String>) {
         // ---------------------------------------------------------- 输入
         if is_key_pressed(KeyCode::Tab) {
             h.editing = !h.editing;
-            show_mouse(h.editing);
-            if !h.editing {
+            capture.set_want(!h.editing);
+            // 放开/重新抓住鼠标的那一刻坐标会跳，先对齐到当前位置
+            prev_mouse = vec2(mouse_position().0, mouse_position().1);
+            #[cfg(windows)]
+            {
                 warp_cursor_center();
                 prev_mouse = vec2(screen_width() * 0.5, screen_height() * 0.5);
             }
@@ -309,15 +366,27 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                 h.say("已清空法术序列");
             }
         } else {
-            // 鼠标视角
-            let cur = mouse_position_local();
-            let d = cur - prev_mouse;
-            // 光标回中或窗口切换会产生巨大跳变，直接丢弃
-            if d.length() < 90.0 && frames > 2 {
-                player.look(d.x, d.y, 0.0024);
+            // 焦点切回/切走时抓取状态会变，坐标跟着跳，先对齐
+            if capture.poll() {
+                prev_mouse = vec2(mouse_position().0, mouse_position().1);
             }
-            warp_cursor_center();
-            prev_mouse = vec2(screen_width() * 0.5, screen_height() * 0.5);
+
+            // 鼠标视角：抓着鼠标时位置是原始位移累加出来的，前后帧求差就是这次的移动量。
+            // 用像素而不是 mouse_position_local：后者是 [-1,1] 的归一化坐标，喂给 look 灵敏度会低到转不动
+            if capture.grabbed {
+                let cur = vec2(mouse_position().0, mouse_position().1);
+                let d = cur - prev_mouse;
+                // 光标回中/窗口切换会产生巨大跳变，直接丢弃
+                if d.length() < 90.0 && frames > 2 {
+                    player.look(d.x, d.y, 0.0024);
+                }
+                prev_mouse = cur;
+            }
+            #[cfg(windows)]
+            {
+                warp_cursor_center();
+                prev_mouse = vec2(screen_width() * 0.5, screen_height() * 0.5);
+            }
 
             input.forward = is_key_down(KeyCode::W);
             input.back = is_key_down(KeyCode::S);

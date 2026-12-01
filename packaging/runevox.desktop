@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=RuneVox
+Name[zh_CN]=符文体素
+GenericName=Voxel spell sandbox
+GenericName[zh_CN]=体素符文沙盒
+Comment=A voxel world where your spell is a program
+Comment[zh_CN]=用符文写程序的体素法术沙盒
+Exec=@EXEC@
+Icon=runevox
+Terminal=false
+Categories=Game;ActionGame;
+Keywords=voxel;rune;spell;sandbox;
+StartupNotify=true
