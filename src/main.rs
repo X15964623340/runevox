@@ -15,6 +15,7 @@ mod world;
 
 use macroquad::prelude::*;
 use std::collections::HashSet;
+use std::time::Instant;
 
 use entities::Enemies;
 use hud::Hud;
@@ -38,7 +39,30 @@ fn window_conf(width: i32, height: i32) -> macroquad::conf::Conf {
     cfg
 }
 
+/// Xwayland 下 Mesa 默认会挑 llvmpipe 软件光栅化：光是 50 万顶点就能吃掉 20ms。
+/// 机器上明明装了 NVIDIA 驱动，只是没人告诉 GLX 用哪一个，这里提前指过去。
+#[cfg(target_os = "linux")]
+fn prefer_hardware_gl() {
+    if std::env::var_os("__GLX_VENDOR_LIBRARY_NAME").is_some() {
+        return;
+    }
+    let driver = std::path::Path::new("/proc/driver/nvidia/version").exists();
+    let glx = [
+        "/usr/lib/libGLX_nvidia.so.0",
+        "/usr/lib64/libGLX_nvidia.so.0",
+        "/usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.0",
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).exists());
+    if driver && glx {
+        std::env::set_var("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    prefer_hardware_gl();
+
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--selftest") {
         selftest::run();
@@ -59,6 +83,8 @@ fn main() {
         .iter()
         .any(|a| a == "--gif")
         .then(|| arg_value("--gif", "demo.gif"));
+    // 视距（区块环半径）：越大看得越远，顶点也越多。默认 4 = 72 格，能跑满 60 帧
+    let view_ring: i32 = arg_value("--view", "4").parse().unwrap_or(4).clamp(2, 8);
 
     // 录动图时用 960×540：一是不用缩放掉画质，二是体积小得多
     let (w, h) = if gif.is_some() {
@@ -67,7 +93,7 @@ fn main() {
         (1280, 720)
     };
 
-    macroquad::Window::from_config(window_conf(w, h), run(shot, gif));
+    macroquad::Window::from_config(window_conf(w, h), run(shot, gif, view_ring));
 }
 
 async fn load_cjk_font() -> Option<Font> {
@@ -135,12 +161,14 @@ fn warp_cursor_center() {
     }
 }
 
-/// 鼠标抓取状态：想不想抓（在玩时才抓），窗口有没有焦点。
+/// 鼠标状态：想不想接管（在玩时才接管）、窗口有没有焦点。
 ///
-/// 失焦就放开鼠标，Alt-Tab 出去时指针不会被关在窗口里；切回来再抓。
+/// Linux 上不用 pointer grab —— Xwayland 下 XI2 原始位移经常压根不送来，
+/// 一抓指针视角就彻底卡死。这里改成"读绝对坐标求差 + 每帧把指针拉回窗口中心"，
+/// 和 Windows 的老办法一致；失焦时不拉，指针自然能出窗口。
 struct MouseCapture {
     want: bool,
-    grabbed: bool,
+    active: bool,
     #[cfg(target_os = "linux")]
     focus: Option<linux_focus::FocusWatch>,
 }
@@ -149,7 +177,7 @@ impl MouseCapture {
     fn new() -> MouseCapture {
         MouseCapture {
             want: false,
-            grabbed: false,
+            active: false,
             #[cfg(target_os = "linux")]
             focus: linux_focus::FocusWatch::new("RuneVox"),
         }
@@ -160,11 +188,32 @@ impl MouseCapture {
         self.apply();
     }
 
-    /// 每帧调用：焦点变了就松开或抓回，返回是否切换过（切换后坐标会跳，要重新对齐）
+    /// 每帧调用：焦点变了就接管或放开，返回是否切换过（切换后坐标会跳，要重新对齐）
     fn poll(&mut self) -> bool {
-        let before = self.grabbed;
+        let before = self.active;
         self.apply();
-        before != self.grabbed
+        before != self.active
+    }
+
+    /// 把指针拉回窗口中心，给下一帧留出各个方向的移动余量
+    /// 这一帧指针在窗口里的真实坐标；Linux 直接问 X 服务器，比 macroquad 的坐标可靠
+    fn pointer(&mut self) -> Option<(f32, f32)> {
+        #[cfg(target_os = "linux")]
+        if let Some(f) = self.focus.as_mut() {
+            return f.pointer_pos();
+        }
+        None
+    }
+
+    /// 归位，并返回归位之后指针实际所在的位置，作为下一帧的基准
+    fn warp_measure(&mut self) -> Option<(f32, f32)> {
+        #[cfg(target_os = "linux")]
+        if let Some(f) = self.focus.as_mut() {
+            return f.warp_and_measure();
+        }
+        #[cfg(windows)]
+        warp_cursor_center();
+        None
     }
 
     fn apply(&mut self) {
@@ -174,18 +223,21 @@ impl MouseCapture {
         let focused = true;
 
         let on = self.want && focused;
-        if on == self.grabbed {
+        if on == self.active {
             return;
         }
-        self.grabbed = on;
+        self.active = on;
 
-        #[cfg(windows)]
+        // Linux 只藏光标，不抓指针；macOS 继续用 pointer grab + 原始位移
+        #[cfg(target_os = "linux")]
         show_mouse(!on);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
             set_cursor_grab(on);
             show_mouse(!on);
         }
+        #[cfg(windows)]
+        show_mouse(!on);
     }
 }
 
@@ -239,7 +291,7 @@ fn player_blocks_cell(p: &Player, x: i32, y: i32, z: i32) -> bool {
         && (z as f32) < max_z
 }
 
-async fn run(shot: Option<String>, gif: Option<String>) {
+async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
     let font = load_cjk_font().await;
 
     let mut world = World::new(20_261_130);
@@ -316,6 +368,32 @@ async fn run(shot: Option<String>, gif: Option<String>) {
     let mut capture = MouseCapture::new();
     capture.set_want(true);
 
+    let probe_secs: f32 = std::env::args()
+        .position(|a| a == "--probe")
+        .and_then(|i| std::env::args().nth(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0);
+    let render_scale: f32 = std::env::args()
+        .position(|a| a == "--scale")
+        .and_then(|i| std::env::args().nth(i + 1))
+        .and_then(|v| v.parse().ok())
+        .map(|v: f32| v.clamp(0.3, 1.0))
+        .unwrap_or(1.0);
+    let mut rt: Option<RenderTarget> = None;
+    let mut rt_size = (0u32, 0u32);
+
+    // 每帧都会被覆盖，初值只是给 probe 一个起点
+    #[allow(unused_assignments)]
+    let mut logic_ms = 0.0f32;
+    #[allow(unused_assignments)]
+    let mut draw_ms = 0.0f32;
+    #[allow(unused_assignments)]
+    let mut hud_ms = 0.0f32;
+
+    let mut probe_time = 0.0f32;
+    let mut probe_acc = 0.0f32;
+    let mut probe_frames = 0u32;
+
     loop {
         let dt = get_frame_time().min(0.05);
         action_cd = (action_cd - dt).max(0.0);
@@ -366,26 +444,40 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                 h.say("已清空法术序列");
             }
         } else {
-            // 焦点切回/切走时抓取状态会变，坐标跟着跳，先对齐
+            // 焦点切回/切走时接管状态会变，坐标跟着跳，先对齐
             if capture.poll() {
                 prev_mouse = vec2(mouse_position().0, mouse_position().1);
             }
 
-            // 鼠标视角：抓着鼠标时位置是原始位移累加出来的，前后帧求差就是这次的移动量。
+            // 鼠标视角：读绝对坐标求差，再把指针拉回窗口中心。
             // 用像素而不是 mouse_position_local：后者是 [-1,1] 的归一化坐标，喂给 look 灵敏度会低到转不动
-            if capture.grabbed {
-                let cur = vec2(mouse_position().0, mouse_position().1);
+            if capture.active {
+                let cur = capture
+                    .pointer()
+                    .map(|(x, y)| vec2(x, y))
+                    .unwrap_or_else(|| {
+                        let (x, y) = mouse_position();
+                        vec2(x, y)
+                    });
                 let d = cur - prev_mouse;
-                // 光标回中/窗口切换会产生巨大跳变，直接丢弃
-                if d.length() < 90.0 && frames > 2 {
+                // 窗口切换、指针被拉回中心时会产生巨大跳变，直接丢弃
+                if d.length() < 60.0 && frames > 2 {
                     player.look(d.x, d.y, 0.0024);
                 }
-                prev_mouse = cur;
-            }
-            #[cfg(windows)]
-            {
-                warp_cursor_center();
-                prev_mouse = vec2(screen_width() * 0.5, screen_height() * 0.5);
+
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    // 基准不是"理论上应该在中心的那个点"，而是归位之后读回来的真实坐标：
+                    // 窗口被平铺挪动、中心缓存过期时，这样也不会每帧多算出一段假位移
+                    prev_mouse = capture
+                        .warp_measure()
+                        .map(|(x, y)| vec2(x, y))
+                        .unwrap_or_else(|| vec2(screen_width() * 0.5, screen_height() * 0.5));
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                {
+                    prev_mouse = cur;
+                }
             }
 
             input.forward = is_key_down(KeyCode::W);
@@ -475,13 +567,16 @@ async fn run(shot: Option<String>, gif: Option<String>) {
             input.forward = frames > 18 && frames < 34;
         }
 
+        let t_logic = Instant::now();
         player.update(&world, dt, &input);
+        world.view_ring = view_ring;
         world.update(player.pos, 3, 2);
         spells.update(dt, &mut world, &mut player, &mut enemies);
         if let Some(msg) = spells.note.take() {
             h.say(msg);
         }
         enemies.update(dt, &mut player, &world);
+        logic_ms = t_logic.elapsed().as_secs_f32() * 1000.0;
         player.mana = (player.mana + 9.5 * dt).min(player.max_mana);
 
         // 新进入的区块：魔晶附近刷出魔物（出图模式只留脚本指定的那只，画面才稳定）
@@ -524,29 +619,80 @@ async fn run(shot: Option<String>, gif: Option<String>) {
         }
 
         // ---------------------------------------------------------- 渲染
-        clear_background(Color::new(0.52, 0.71, 0.92, 1.0));
-        set_camera(&player.camera());
+        // 3D 场景可以按低于窗口的分辨率渲染再放大，像素少了帧率就回来了；
+        // HUD 仍然按窗口分辨率画，字不会糊。
+        let sky = Color::new(0.52, 0.71, 0.92, 1.0);
+        let sw = screen_width();
+        let sh = screen_height();
+        let tw = ((sw * render_scale).round() as u32).max(1);
+        let th = ((sh * render_scale).round() as u32).max(1);
 
-        world.draw(player.eye(), player.forward());
+        let t_draw = Instant::now();
+        let draw_scene = || {
+            clear_background(sky);
+            world.draw(player.eye(), player.forward());
 
-        if let Some(hit) = world.raycast(player.eye(), player.forward(), 6.0) {
-            let center = vec3(
-                hit.block.0 as f32 + 0.5,
-                hit.block.1 as f32 + 0.5,
-                hit.block.2 as f32 + 0.5,
-            );
-            draw_cube_wires(
-                center,
-                vec3(1.02, 1.02, 1.02),
-                Color::new(0.05, 0.05, 0.06, 0.85),
-            );
+            if let Some(hit) = world.raycast(player.eye(), player.forward(), 6.0) {
+                let center = vec3(
+                    hit.block.0 as f32 + 0.5,
+                    hit.block.1 as f32 + 0.5,
+                    hit.block.2 as f32 + 0.5,
+                );
+                draw_cube_wires(
+                    center,
+                    vec3(1.02, 1.02, 1.02),
+                    Color::new(0.05, 0.05, 0.06, 0.85),
+                );
+            }
+
+            spells.draw();
+            enemies.draw();
+        };
+
+        if render_scale < 0.995 {
+            let size_changed = rt_size != (tw, th) || rt.is_none();
+            if size_changed {
+                let target = render_target_ex(
+                    tw,
+                    th,
+                    RenderTargetParams {
+                        sample_count: 1,
+                        depth: true,
+                    },
+                );
+                target.texture.set_filter(FilterMode::Linear);
+                rt = Some(target);
+                rt_size = (tw, th);
+            }
+            if let Some(target) = rt.as_ref() {
+                let mut cam = player.camera();
+                cam.render_target = Some(target.clone());
+                set_camera(&cam);
+                draw_scene();
+                set_default_camera();
+                draw_texture_ex(
+                    &target.texture,
+                    0.0,
+                    0.0,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(sw, sh)),
+                        flip_y: true,
+                        ..Default::default()
+                    },
+                );
+            }
+        } else {
+            if std::env::var("RV_NODRAW").is_err() {
+                set_camera(&player.camera());
+                draw_scene();
+                set_default_camera();
+            }
         }
-
-        spells.draw();
-        enemies.draw();
-
-        set_default_camera();
+        draw_ms = t_draw.elapsed().as_secs_f32() * 1000.0;
+        let t_hud = Instant::now();
         h.draw(&player, &spells, &enemies, fps_smooth);
+        hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
 
         frames += 1;
 
@@ -595,6 +741,32 @@ async fn run(shot: Option<String>, gif: Option<String>) {
                 drop(encoder.take());
                 println!("已保存动图 {}（{} 帧）", path, GIF_END - GIF_START);
                 std::process::exit(0);
+            }
+        }
+
+        // --probe N：每秒打一行帧率/朝向，给"手感不对"做量化排查用
+        if probe_secs > 0.0 {
+            probe_acc += dt;
+            probe_frames += 1;
+            if probe_acc >= 1.0 {
+                let (mx, my) = mouse_position();
+                let verts: usize = world
+                    .chunks
+                    .values()
+                    .flat_map(|c| c.meshes.iter())
+                    .map(|m| m.vertices.len())
+                    .sum();
+                let meshes: usize = world.chunks.values().map(|c| c.meshes.len()).sum();
+                eprintln!(
+                    "probe t={:>4.1}s fps={:>3} logic={:>5.1}ms draw={:>5.1}ms hud={:>5.1}ms verts={} meshes={} yaw={:>6.2} pitch={:>6.2} mouse=({:>5.0},{:>5.0}) active={}",
+                    probe_time, probe_frames, logic_ms, draw_ms, hud_ms, verts, meshes, player.yaw, player.pitch, mx, my, capture.active
+                );
+                probe_time += probe_acc;
+                probe_acc = 0.0;
+                probe_frames = 0;
+                if probe_time >= probe_secs {
+                    std::process::exit(0);
+                }
             }
         }
 

@@ -343,6 +343,8 @@ pub struct RayHit {
 
 pub struct World {
     pub seed: u32,
+    /// 区块环半径：视距 = ring × CS + 8 格。半径越大顶点越多，帧率掉得很快
+    pub view_ring: i32,
     pub chunks: HashMap<(i32, i32), Chunk>,
     pub atlas: Option<Texture2D>,
 }
@@ -351,6 +353,7 @@ impl World {
     pub fn new(seed: u32) -> World {
         World {
             seed,
+            view_ring: 4,
             chunks: HashMap::new(),
             atlas: None,
         }
@@ -693,7 +696,7 @@ impl World {
     pub fn update(&mut self, focus: Vec3, gen_budget: usize, mesh_budget: usize) {
         let pcx = (focus.x / CS as f32).floor() as i32;
         let pcz = (focus.z / CS as f32).floor() as i32;
-        let r: i32 = 6;
+        let r: i32 = self.view_ring;
 
         let mut added = 0;
         'gen: for ring in 0..=r {

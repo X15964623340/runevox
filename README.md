@@ -71,8 +71,13 @@ Windows 上双击 `run.bat` 也行。CI 会在 Linux、Windows、macOS 上各编
 
 包里是 1.7 MB 单文件二进制（只依赖 libc / libm / libgcc，X11 和 GL 运行时加载）、
 启动脚本、安装脚本、桌面图标和 `.desktop` 条目；装完在终端敲 `runevox` 或在应用菜单里搜 *RuneVox*。
-鼠标在 Linux 下走的是 pointer grab + XI2 原始位移，并且**轮询窗口焦点**：Alt-Tab 切走会自动放开指针，切回来再抓住，
-不会出现"指针被关在游戏窗口里"的老问题。
+鼠标视角在 Linux 上不再用 pointer grab（Xwayland 下 XI2 原始位移经常干脆不送来，一抓就转不动）：
+改成每帧读指针绝对位置求差、再把指针归位到窗口中心，归位后重新读一次真实坐标当基准，
+所以窗口被平铺挪动、中心缓存过期也不会出现视角自己打转。焦点靠轮询，Alt-Tab 切走自动放开指针。
+
+帧率方面，Xwayland 里 Mesa 默认可能挑到 llvmpipe 软件光栅化（50 万顶点就要 20ms），
+程序启动时会检测 NVIDIA 驱动并把 GLX 指过去，实测同一场景从 35–45 帧到满 60 帧。
+视距用 `--view` 调：默认 4（约 72 格，60 帧），想要更远可以 `--view 5`（约 44–50 帧）或 `--view 6`（约 35 帧）。
 
 
 ### 几个命令行开关
@@ -84,6 +89,8 @@ cargo run -- --shot out.png --cast # 顺便演示一次施法
 cargo run -- --shot out.png --editor  # 打开符文面板
 cargo run -- --shot out.png --program "环启分火追冰合" --cast  # 指定序列并演示一次施法
 cargo run -- --gif demo.gif        # 录一段 40 帧 / 2 秒的演示动图
+cargo run -- --view 5              # 视距（区块环半径 2–8，默认 4）
+cargo run -- --probe 5             # 跑 5 秒并每秒打印 fps / 各段耗时，用来查卡顿
 ```
 
 `--program` 按符文字直接拼序列，试新组合不用每次手点面板。
