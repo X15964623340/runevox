@@ -138,6 +138,10 @@ HUD 右上角常驻 `魔晶 / 炼化次数 / 伤害倍率 / 深度 / 下一次�
 数值都写在一处，调平衡不用翻代码：魔晶密度在 `world.rs` 的 `crystal_at`，
 炼化的价格与收益在 `player.rs` 的 `refine_cost` / `refine`，分层在 `entities.rs` 的 `spawn_tier`。
 
+<p align="center">
+  <img src="media/refine.png" width="440" alt="炼化两次后的 HUD：魔晶 3、伤害 ×1.14、魔力上限 136">
+</p>
+
 ---
 
 ## 法术系统
