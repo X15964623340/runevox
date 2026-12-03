@@ -12,7 +12,7 @@
 ## 提交之前
 
 ```bash
-cargo run -- --selftest     # 49 项断言，必须全绿
+cargo run -- --selftest     # 56 项断言，必须全绿
 cargo fmt                   # 统一格式
 cargo clippy -- -D warnings # 有告警就顺手清掉
 ```

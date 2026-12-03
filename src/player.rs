@@ -30,6 +30,12 @@ pub struct Player {
     pub max_mana: f32,
     pub spawn: Vec3,
     pub hurt_flash: f32,
+    /// 手里还没花掉的魔晶
+    pub crystals: u32,
+    /// 炼化过几次：每次都换来更高的魔力上限和更狠的法术
+    pub refines: u32,
+    /// 法术伤害倍率，炼化一次涨一点，不炼就一直是 1.0
+    pub power: f32,
 }
 
 impl Player {
@@ -47,6 +53,9 @@ impl Player {
             max_mana: 100.0,
             spawn: pos,
             hurt_flash: 0.0,
+            crystals: 0,
+            refines: 0,
+            power: 1.0,
         }
     }
 
@@ -235,5 +244,26 @@ impl Player {
         self.vel = Vec3::ZERO;
         self.hp = self.max_hp;
         self.mana = self.max_mana;
+    }
+
+    /// 炼化的价码：每炼两次就贵一块，逼着人往更深处找魔晶
+    pub fn refine_cost(&self) -> u32 {
+        3 + self.refines / 2
+    }
+
+    /// 把魔晶炼进法杖：魔力上限 +18、法术伤害 +7%，炼完顺便回满蓝
+    ///
+    /// 不够钱就什么都不做并返回 false，调用方拿它去提示"还差几块"。
+    pub fn refine(&mut self) -> bool {
+        let cost = self.refine_cost();
+        if self.crystals < cost {
+            return false;
+        }
+        self.crystals -= cost;
+        self.refines += 1;
+        self.max_mana += 18.0;
+        self.mana = self.max_mana;
+        self.power += 0.07;
+        true
     }
 }

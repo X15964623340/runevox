@@ -14,6 +14,10 @@ pub struct Enemy {
     pub atk_cd: f32,
     pub slow: f32,
     pub home: Vec3,
+    /// 接触伤害。和血量一样按层数涨，浅处的魔灵咬一口不疼，深处的能两口带走人
+    pub dmg: f32,
+    /// 层数：守着的魔晶埋得越深，这只就越硬
+    pub tier: u32,
 }
 
 pub struct Enemies {
@@ -33,17 +37,28 @@ impl Enemies {
         self.list.len()
     }
 
+    /// 地表附近的普通魔灵
     pub fn spawn(&mut self, pos: Vec3) {
+        self.spawn_tier(pos, 0);
+    }
+
+    /// 按层数刷怪：层数从"这块魔晶埋得多深"算出来，再乘上玩家的炼化次数
+    /// （不乘也行，但那样深处很快就不够看，挖穿的人会一路无阻）
+    pub fn spawn_tier(&mut self, pos: Vec3, tier: u32) {
+        let tier = tier.min(6);
+        let hp = 30.0 + 12.0 * tier as f32;
         self.list.push(Enemy {
             pos,
             vel: Vec3::ZERO,
-            hp: 30.0,
-            max_hp: 30.0,
+            hp,
+            max_hp: hp,
             hurt: 0.0,
             phase: macroquad::rand::gen_range(0.0, 6.28),
             atk_cd: 1.0,
             slow: 0.0,
             home: pos,
+            dmg: 9.0 + 2.2 * tier as f32,
+            tier,
         });
     }
 
@@ -87,7 +102,7 @@ impl Enemies {
             }
 
             if e.pos.distance(target) < 1.35 && e.atk_cd <= 0.0 {
-                player.damage(9.0);
+                player.damage(e.dmg);
                 e.atk_cd = 1.15;
                 let push = (player.pos - e.pos).normalize_or_zero() * 4.0;
                 player.vel += vec3(push.x, 2.5, push.z);
@@ -153,11 +168,14 @@ impl Enemies {
     pub fn draw(&self) {
         for e in self.list.iter() {
             let pulse = 0.85 + (e.phase * 1.7).sin() * 0.12;
-            let s = pulse * 0.55;
+            let grow = 1.0 + e.tier as f32 * 0.06;
+            let s = pulse * 0.55 * grow;
             let base = if e.hurt > 0.0 {
                 Color::new(1.0, 0.85, 0.85, 1.0)
             } else {
-                Color::new(0.62, 0.30, 0.86, 1.0)
+                // 深处的魔灵往猩红偏一档，远远看一眼就知道值不值得打
+                let t = e.tier as f32 / 6.0;
+                Color::new(0.62 + t * 0.24, 0.30 - t * 0.08, 0.86 - t * 0.30, 1.0)
             };
             draw_sphere(e.pos, s, None, base);
             draw_sphere_wires(e.pos, s * 1.35, None, Color::new(0.90, 0.70, 1.0, 0.35));

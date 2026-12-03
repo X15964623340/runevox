@@ -85,6 +85,10 @@ fn main() {
         .then(|| arg_value("--gif", "demo.gif"));
     // 视距（区块环半径）：越大看得越远，顶点也越多。默认 4 = 72 格，能跑满 60 帧
     let view_ring: i32 = arg_value("--view", "4").parse().unwrap_or(4).clamp(2, 8);
+    // 调试用：起手直接给几块魔晶，省得为了看炼化先挖半小时
+    let give: u32 = arg_value("--give", "0").parse().unwrap_or(0);
+    // 调试用：起手先炼几次，用来看高炼化下的画面和数值
+    let pre_refine: u32 = arg_value("--refine", "0").parse().unwrap_or(0);
 
     // 录动图时用 960×540：一是不用缩放掉画质，二是体积小得多
     let (w, h) = if gif.is_some() {
@@ -93,7 +97,7 @@ fn main() {
         (1280, 720)
     };
 
-    macroquad::Window::from_config(window_conf(w, h), run(shot, gif, view_ring));
+    macroquad::Window::from_config(window_conf(w, h), run(shot, gif, view_ring, give, pre_refine));
 }
 
 async fn load_cjk_font() -> Option<Font> {
@@ -291,7 +295,13 @@ fn player_blocks_cell(p: &Player, x: i32, y: i32, z: i32) -> bool {
         && (z as f32) < max_z
 }
 
-async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
+async fn run(
+    shot: Option<String>,
+    gif: Option<String>,
+    view_ring: i32,
+    give: u32,
+    pre_refine: u32,
+) {
     let font = load_cjk_font().await;
 
     let mut world = World::new(20_261_130);
@@ -324,6 +334,10 @@ async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
     player.spawn = player.pos;
     player.yaw = 0.9;
     player.pitch = -0.18;
+    player.crystals = give;
+    for _ in 0..pre_refine {
+        player.refine();
+    }
     let cast_demo = std::env::args().any(|a| a == "--cast");
     if shot.is_some() {
         player.pitch = -0.24;
@@ -506,6 +520,22 @@ async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
                 h.tool = 2;
             }
 
+            // 炼化：把挖到的魔晶烧进法杖，换魔力上限和伤害，是"往下走"的唯一理由
+            if is_key_pressed(KeyCode::U) {
+                if player.refine() {
+                    h.say(format!(
+                        "炼化完成 ×{}：魔力上限 {:.0}，法术伤害 ×{:.2}",
+                        player.refines, player.max_mana, player.power
+                    ));
+                } else {
+                    h.say(format!(
+                        "魔晶不够：这次要 {} 块，手里有 {}",
+                        player.refine_cost(),
+                        player.crystals
+                    ));
+                }
+            }
+
             // 右键：快捷施法
             if is_mouse_button_pressed(MouseButton::Right) {
                 let dir = player.forward();
@@ -575,6 +605,13 @@ async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
         if let Some(msg) = spells.note.take() {
             h.say(msg);
         }
+        // 世界不认识玩家：它只记账，这里把这一帧被挖走的魔晶收进背包
+        if world.crystals_mined > 0 {
+            let n = world.crystals_mined;
+            world.crystals_mined = 0;
+            player.crystals += n;
+            h.say(format!("魔晶 +{}（共 {}）", n, player.crystals));
+        }
         enemies.update(dt, &mut player, &world);
         logic_ms = t_logic.elapsed().as_secs_f32() * 1000.0;
         player.mana = (player.mana + 9.5 * dt).min(player.max_mana);
@@ -582,7 +619,7 @@ async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
         // 新进入的区块：魔晶附近刷出魔物（出图模式只留脚本指定的那只，画面才稳定）
         let pcx = (player.pos.x / CS as f32).floor() as i32;
         let pcz = (player.pos.z / CS as f32).floor() as i32;
-        let mut spawns: Vec<Vec3> = Vec::new();
+        let mut spawns: Vec<(Vec3, u32)> = Vec::new();
         for (key, chunk) in world.chunks.iter() {
             if shot.is_some() {
                 break;
@@ -604,13 +641,15 @@ async fn run(shot: Option<String>, gif: Option<String>, view_ring: i32) {
                 // 魔晶在地底，魔物放到对应地表，才看得见也打得到
                 let top = world.surface_y(c.0, c.2);
                 let p = vec3(c.0 as f32 + 0.5, top as f32 + 1.4, c.2 as f32 + 0.5);
+                // 埋得越深的那块魔晶，守着它的魔灵越硬：每 14 格加一层
+                let tier = ((top - c.1).max(0) / 14) as u32;
                 if p.distance(player.pos) < 48.0 {
-                    spawns.push(p);
+                    spawns.push((p, tier));
                 }
             }
         }
-        for p in spawns {
-            enemies.spawn(p);
+        for (p, tier) in spawns {
+            enemies.spawn_tier(p, tier);
         }
 
         if player.hp <= 0.0 {

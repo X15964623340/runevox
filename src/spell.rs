@@ -584,7 +584,8 @@ impl SpellSystem {
         let eye = player.eye();
         match c.rune {
             Rune::Mend => {
-                player.hp = (player.hp + 20.0).min(player.max_hp);
+                // 治疗也是法术：炼化过的杖，一次回得更多
+                player.hp = (player.hp + 20.0 * player.power).min(player.max_hp);
                 self.booms.push(Boom {
                     pos: eye + dir * 1.2,
                     t: 0.0,
@@ -612,11 +613,13 @@ impl SpellSystem {
                 carve(world, center, 1.25);
                 enemies.damage_at(center, 2.2, 12.0);
             }
-            _ => self.spawn_projectiles(&c, eye + dir * 0.8, dir),
+            _ => self.spawn_projectiles(&c, eye + dir * 0.8, dir, player.power),
         }
     }
 
-    fn spawn_projectiles(&mut self, c: &Cast, origin: Vec3, dir: Vec3) {
+    /// power 是玩家炼化出来的伤害倍率：法术表里的数字是"一根白法杖"的，
+    /// 炼过的杖要在这里乘上去，别在符文表里改，否则面板和文档会跟着一起说谎。
+    fn spawn_projectiles(&mut self, c: &Cast, origin: Vec3, dir: Vec3, power: f32) {
         let (speed, gravity, life, size, blast, dmg) = match c.rune {
             Rune::Ember => (34.0, 5.0, 3.0, 0.36, 2.1, 16.0),
             Rune::Frost => (46.0, 0.0, 2.4, 0.26, 0.9, 9.0),
@@ -651,7 +654,7 @@ impl SpellSystem {
                 color: c.rune.color(),
                 size: size * c.mods.size,
                 gravity,
-                dmg,
+                dmg: dmg * power,
                 blast: blast * (0.55 + 0.45 * c.mods.size),
             });
         }

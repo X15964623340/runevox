@@ -422,6 +422,77 @@ pub fn run() {
         world.block_at(4, sy - 1, 4) == Block::Air
     );
 
+    // ---- 魔晶经济：挖到算数、炼化变强、深处的魔灵更硬
+    world.crystals_mined = 0;
+    let crystal_block = world
+        .chunks
+        .values()
+        .find_map(|c| c.crystals.first().copied());
+    let mined_ok = match crystal_block {
+        Some((wx, wy, wz)) => {
+            world.set_block(wx, wy, wz, Block::Air);
+            world.crystals_mined == 1 && !world.block_at(wx, wy, wz).solid()
+        }
+        None => false,
+    };
+    check!(fails, "挖掉魔晶块会计数", mined_ok);
+
+    check!(
+        fails,
+        "魔晶密度：浅处不加成",
+        crate::world::crystal_bias(4) == 0.0
+    );
+    check!(
+        fails,
+        "魔晶密度：越深越密，封顶 +9%",
+        crate::world::crystal_bias(28) > 0.03
+            && (crate::world::crystal_bias(80) - 0.09).abs() < 1e-6
+    );
+
+    let mut pr = Player::new(vec3(0.0, 10.0, 0.0));
+    pr.crystals = 3;
+    let first_cost = pr.refine_cost();
+    let refined = pr.refine();
+    check!(
+        fails,
+        "炼化：扣 3 块魔晶、魔力上限 +18、伤害 +7%",
+        refined
+            && first_cost == 3
+            && pr.crystals == 0
+            && (pr.max_mana - 118.0).abs() < 0.01
+            && (pr.power - 1.07).abs() < 0.001
+    );
+    let max_before = pr.max_mana;
+    check!(
+        fails,
+        "魔晶不够时炼化不生效",
+        !pr.refine() && pr.refines == 1 && (pr.max_mana - max_before).abs() < 0.01
+    );
+
+    let mut et = Enemies::new();
+    et.spawn_tier(vec3(0.0, 5.0, 0.0), 3);
+    check!(
+        fails,
+        "深层魔灵血量与咬伤都更高",
+        et.list[0].max_hp > 60.0 && et.list[0].dmg > 14.0
+    );
+
+    let mut sp = SpellSystem::new();
+    sp.program = vec![Rune::Ember];
+    let mut pp = Player::new(vec3(4.5, sy as f32 + 3.0, 4.5));
+    pp.power = 1.5;
+    pp.mana = pp.max_mana;
+    let mut ep = Enemies::new();
+    sp.try_cast(&mut pp, vec3(0.0, 0.0, 1.0), &mut world, &mut ep);
+    check!(
+        fails,
+        "炼化加成落到弹体伤害上",
+        sp.projectiles
+            .first()
+            .map(|p| (p.dmg - 24.0).abs() < 0.01)
+            .unwrap_or(false)
+    );
+
     // ---- 物理（用一块未被破坏的独立世界）
     let mut pw = World::new(999);
     pw.ensure_region(0, 0, 1);

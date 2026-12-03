@@ -296,6 +296,14 @@ pub fn noise3(x: f32, y: f32, z: f32, seed: u32) -> f32 {
     y0 + (y1 - y0) * tz
 }
 
+// ---------------------------------------------------------------- 魔晶密度
+
+/// 深度换来的魔晶密度加成：前 8 格不算，之后每深 10 格多约 1.8% 的出现率，
+/// 到 58 格封顶 +9%。它单独摆出来是为了能测、能调，不用去猜噪声里发生了什么。
+pub fn crystal_bias(depth: i32) -> f32 {
+    ((depth.max(0) as f32 - 8.0) * 0.0018).clamp(0.0, 0.09)
+}
+
 // ---------------------------------------------------------------- 区块
 
 #[allow(dead_code)]
@@ -347,6 +355,8 @@ pub struct World {
     pub view_ring: i32,
     pub chunks: HashMap<(i32, i32), Chunk>,
     pub atlas: Option<Texture2D>,
+    /// 自上次被主循环取走以来，被挖掉（镐、爆炸、塌方都算）的魔晶块数
+    pub crystals_mined: u32,
 }
 
 impl World {
@@ -356,6 +366,7 @@ impl World {
             view_ring: 4,
             chunks: HashMap::new(),
             atlas: None,
+            crystals_mined: 0,
         }
     }
 
@@ -382,13 +393,15 @@ impl World {
         ) > 0.655
     }
 
-    fn crystal_at(&self, x: i32, y: i32, z: i32) -> bool {
+    /// 魔晶的密度跟着深度走：地表往下十几格几乎见不到，
+    /// 越深阈值越低，五十格以下才成脉——这条曲线就是"往下走"的全部奖励。
+    fn crystal_at(&self, x: i32, y: i32, z: i32, depth: i32) -> bool {
         noise3(
             x as f32 * 0.17,
             y as f32 * 0.17,
             z as f32 * 0.17,
             self.seed ^ 0x7f2c_1a3b,
-        ) > 0.938
+        ) > 0.938 - crystal_bias(depth)
     }
 
     fn tree_at(&self, x: i32, z: i32) -> bool {
@@ -438,7 +451,7 @@ impl World {
                     }
                     if self.cave_at(wx, y, wz) {
                         blocks[i] = 0;
-                    } else if y < h - 5 && self.crystal_at(wx, y, wz) {
+                    } else if y < h - 5 && self.crystal_at(wx, y, wz, h - y) {
                         blocks[i] = Block::Crystal.to_u8();
                         crystals.push((wx, y, wz));
                     }
@@ -550,6 +563,12 @@ impl World {
         }
         let (cx, cz) = (x.div_euclid(CS), z.div_euclid(CS));
         let (lx, lz) = (x.rem_euclid(CS), z.rem_euclid(CS));
+        // 魔晶是在"被拿走"的那一刻结算的：镐挖、爆炸炸、方块塌都一样，
+        // 主循环每帧取走 crystals_mined 加到玩家身上，世界本身不认识玩家。
+        let before = self.block_at(x, y, z);
+        if before == Block::Crystal && b != Block::Crystal {
+            self.crystals_mined += 1;
+        }
         if let Some(c) = self.chunks.get_mut(&(cx, cz)) {
             c.set(lx, y, lz, b);
             c.dirty = true;

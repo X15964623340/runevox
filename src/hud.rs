@@ -154,6 +154,28 @@ impl Hud {
             &format!("魔力 {:.0}/{:.0}", p.mana, p.max_mana),
         );
 
+        // 魔晶和深度摆到右上角：跟着坐标一起看，"往下多少格、还差几块能炼"一目了然
+        let depth = (p.spawn.y - p.pos.y).max(0.0) as i32;
+        let gear = format!(
+            "魔晶 {}  ·  炼化 {} 次  ·  伤害 ×{:.2}",
+            p.crystals, p.refines, p.power
+        );
+        let deep = format!("深度 {} 格  ·  U 炼化 {} 块", depth, p.refine_cost());
+        self.text_sh(
+            &gear,
+            sw - 24.0 - self.tw(&gear, 15.0),
+            34.0,
+            15.0,
+            ACCENT,
+        );
+        self.text_sh(
+            &deep,
+            sw - 24.0 - self.tw(&deep, 14.0),
+            56.0,
+            14.0,
+            TEXT_DIM,
+        );
+
         let tools = ["法杖", "镐", "方块"];
         let tsize = 52.0;
         let tx0 = sw * 0.5 - (tsize * 3.0 + 16.0) * 0.5;
